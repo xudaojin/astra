@@ -1,7 +1,9 @@
 # C++工具
 
 ## 1. 定位
-C++ 通用工具、智能指针、类型工具、线程工具等, 它与 astra_rcutils 的区别是：rcutils 更偏 C 基础设施，rcpputils 专门提供 C++ 工具。
+
+C++ 通用工具、智能指针、类型工具、线程工具等, 它与 astra_rcutils 的区别是：rcutils 更偏 C 基础设施，rcpputils 专门提供 C++
+工具。
 
 ## 2. 主要职责
 

@@ -1,0 +1,15 @@
+syntax = "proto3";
+
+package astra.test.idl.v1;
+
+import "header.proto";
+
+// Enum and service without a local message: astra_gen must skip this file.
+enum Color {
+    COLOR_UNKNOWN = 0;
+    COLOR_RED = 1;
+}
+
+service Ping {
+    rpc Send(Header) returns (Header);
+}

@@ -1,6 +1,7 @@
 # 调试和诊断
 
 ## 1. 定位
+
 Astra 命令行工具和系统诊断工具集合。
 命令行工具、Topic 查询、Node 查询、诊断
 
@@ -17,6 +18,7 @@ Astra 命令行工具和系统诊断工具集合。
 | astra_daemon    | 后台发现和缓存服务（如确有需要） |
 
 例如
+
 ```shell
 astra node list
 

@@ -1,0 +1,9 @@
+syntax = "proto3";
+
+package astra.test.idl.v1;
+
+// Geometry header shared by the fixture messages.
+message Header {
+    int64 stamp_ns = 1;
+    string frame_id = 2;
+}

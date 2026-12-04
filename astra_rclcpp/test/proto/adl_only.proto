@@ -1,0 +1,17 @@
+syntax = "proto3";
+
+package astra.test.rclcpp.adl;
+
+// A message package WITHOUT Astra metadata: no .astra.hpp/.astra.cc is generated
+// for it, so the only way to reach its TypeSupport is the ADL hook
+// astra_msg_type_support(T*) that the test writes by hand. That is exactly the
+// shape astra_idl generated hooks take (docs/design/astra_rclcpp.md §3.9).
+
+message HandHooked {
+    double value = 1;
+}
+
+// A message nobody provides a TypeSupport for: the "unknown type" error path.
+message NotRegistered {
+    int32 value = 1;
+}

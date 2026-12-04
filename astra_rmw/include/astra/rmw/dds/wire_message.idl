@@ -1,0 +1,14 @@
+module astra { module dds {
+  @final
+  struct WireMessage {
+    octet          version_major;
+    octet          version_minor;
+    string         type_name;
+    string         schema_hash;
+    octet          flags;
+    int64          sequence_number;
+    int64          stamp_sec;
+    uint32         stamp_nanosec;
+    sequence<octet> payload;
+  };
+};};

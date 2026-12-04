@@ -1,0 +1,14 @@
+syntax = "proto3";
+
+// The message package of the examples.
+//
+// The protobuf package decides the C++ namespace of the generated class, so
+// "package astra.msg" is what makes the README snippet's
+// astra::msg::VehicleState the generated type rather than a hand-written one.
+package astra.msg;
+
+message VehicleState {
+    double speed = 1;
+    string frame_id = 2;
+    int64 stamp_ns = 3;
+}

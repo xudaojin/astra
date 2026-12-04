@@ -1,0 +1,12 @@
+syntax = "proto3";
+
+// The std_msgs/msg/String counterpart of the ROS 2 style examples.
+//
+// The protobuf package decides the C++ namespace of the generated class, so
+// "package astra.demo.strings" is what lets the examples keep the ROS 2 shape
+// message.set_data(...) / message->data() (astra::demo::strings::String).
+package astra.demo.strings;
+
+message String {
+    string data = 1;
+}

@@ -1,0 +1,19 @@
+@PACKAGE_INIT@
+
+# Consumers must be able to say find_package(astra) and go: pull in the
+# dependency targets that the exported Astra targets reference, otherwise
+# astraTargets.cmake fails with "target Threads::Threads was not found".
+include(CMakeFindDependencyMacro)
+find_dependency(Threads)
+
+include("${CMAKE_CURRENT_LIST_DIR}/astraTargets.cmake")
+
+# Message generation helper (present only when astra_idl was installed).
+if(EXISTS "${CMAKE_CURRENT_LIST_DIR}/astra_generate_messages.cmake")
+  include("${CMAKE_CURRENT_LIST_DIR}/astra_generate_messages.cmake")
+  if(NOT ASTRA_PROTOC_EXECUTABLE)
+    find_program(ASTRA_PROTOC_EXECUTABLE NAMES protoc)
+  endif()
+endif()
+
+check_required_components(astra)

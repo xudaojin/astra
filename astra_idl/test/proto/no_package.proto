@@ -1,0 +1,7 @@
+syntax = "proto3";
+
+// No package on purpose: the generated ADL hook then has to live in the global
+// namespace, which no other fixture covers.
+message BareCommand {
+    int32 id = 1;
+}

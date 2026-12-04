@@ -1,0 +1,95 @@
+/******************************************************************************
+ * Copyright 2026 The Waytous Authors. All Rights Reserved.
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ * http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ *
+ * @author  xudaojin
+ * @email   xudaojin@waytous.com
+ * @date    2026-11-05
+ *****************************************************************************/
+#ifndef ASTRA_RMW_FASTRTPS_SRC_PARTICIPANT_HPP_
+#define ASTRA_RMW_FASTRTPS_SRC_PARTICIPANT_HPP_
+
+#include <cstddef>
+#include <memory>
+#include <string>
+#include <vector>
+
+#include <fastdds/dds/domain/DomainParticipant.hpp>
+#include <fastdds/dds/topic/Topic.hpp>
+
+#include "astra/rmw/participant.hpp"
+#include "astra/rmw/qos.hpp"
+#include "astra/rmw/types.hpp"
+#include "astra/rmw_fastrtps/detail/participant_state.hpp"
+
+namespace astra
+{
+    namespace rmw
+    {
+        namespace fastrtps
+        {
+
+            /// Fast DDS domain participant: the object every entity of one context is
+            /// created from.
+            ///
+            /// The DDS participant owns its publisher, subscriber and topics; destroying it
+            /// (or the backend's Shutdown()) deletes them in one call, which is what keeps
+            /// the "entity outlives participant" cases safe (docs/design §4.2).
+            class FastddsParticipant final : public Participant
+            {
+            public:
+                explicit FastddsParticipant(std::shared_ptr<ParticipantState> state);
+                ~FastddsParticipant() override;
+
+                FastddsParticipant(const FastddsParticipant&) = delete;
+                FastddsParticipant& operator=(const FastddsParticipant&) = delete;
+
+                Result CreatePublisher(const std::string& topic, const std::string& type_name,
+                                       const std::string& schema_hash, const Qos& qos,
+                                       std::unique_ptr<Publisher>* out) override;
+                Result CreateSubscription(const std::string& topic, const std::string& type_name,
+                                          const std::string& schema_hash, const Qos& qos, std::size_t capacity,
+                                          std::unique_ptr<Subscription>* out) override;
+                Result CreateWaitSet(std::unique_ptr<WaitSet>* out) override;
+                Result CreateGuardCondition(std::unique_ptr<GuardCondition>* out) override;
+                Result GetTopicNamesAndTypes(std::vector<TopicNameAndType>* out) const override;
+                const std::string& Domain() const override;
+
+            private:
+                /// Reject an unusable topic identity or QoS before touching DDS.
+                static Result ValidateIdentity(const char* where, const std::string& topic,
+                                               const std::string& type_name, const std::string& schema_hash,
+                                               const Qos& qos);
+
+                /// Return the DDS topic for @p topic, creating it on first use. Caller holds
+                /// ParticipantState::mutex.
+                Result GetOrCreateTopicLocked(const std::string& topic, const std::string& type_name,
+                                              const std::string& schema_hash,
+                                              eprosima::fastdds::dds::Topic** out_topic);
+
+                /// Register the envelope type on the DDS participant once. Caller holds the mutex.
+                Result EnsureTypeRegisteredLocked();
+
+                /// Lazily create the single DDS publisher / subscriber of this participant.
+                Result EnsurePublisherLocked();
+                Result EnsureSubscriberLocked();
+
+                std::shared_ptr<ParticipantState> state_;
+            };
+
+        } // namespace fastrtps
+    } // namespace rmw
+} // namespace astra
+
+#endif // ASTRA_RMW_FASTRTPS_SRC_PARTICIPANT_HPP_

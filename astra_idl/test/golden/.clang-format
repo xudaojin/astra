@@ -1,0 +1,9 @@
+# These files are GENERATOR OUTPUT, not hand-written code.
+#
+# astra_idl.gen_cli compares them byte for byte against what astra_gen emits, so
+# it is the determinism guarantee for the code generator. Running a formatter
+# over them breaks that guarantee without changing anything a reader cares about
+# -- clang-format's line breaking (e.g. how it aligns a wrapped argument list)
+# cannot be reproduced from a string template. Hence: do not format this folder.
+DisableFormat: true
+SortIncludes: Never

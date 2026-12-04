@@ -1,0 +1,25 @@
+// Test-only message definitions of astra_rcl (docs/03 D9: a test fixture keeps
+// its own package, so it can never collide with a real message).
+//
+// The runtime itself never sees this file: the tests bind the generated class to
+// the rcl C vtable by hand (test/protobuf_type_support.hpp), which is exactly the
+// bridge a binding language or astra_idl would provide.
+
+syntax = "proto3";
+
+package astra.test.rcl.v1;
+
+message VehicleState {
+    string vehicle_id = 1;
+    double speed_mps = 2;
+    int64 stamp_ns = 3;
+    repeated double wheel_speeds = 4;
+    bytes payload = 5;
+}
+
+// A second, wire-incompatible message: the same topic must not be able to mix it
+// with VehicleState.
+message GearReport {
+    uint32 gear = 1;
+    bool engaged = 2;
+}

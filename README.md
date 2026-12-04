@@ -1,7 +1,9 @@
 # 一个用于自动驾驶软件系统的进程内、进程间通讯中间件
+
 参考ros2 的设计实现和软件架构方案方案, 用户层采用protobuf 作为消息定义格式, 后端通讯采用DDS
 
 ## 1. 模块定位
+
 | 模块                       | 定位             | 设计建议           |
 |--------------------------|----------------|----------------|
 | astra_rcutils            | C 基础工具层        | 保持独立           |
@@ -18,7 +20,6 @@
 | astra_parameters         | 参数系统           | Runtime 扩展     |
 | astra_components         | 组件系统           | Runtime 扩展     |
 | astra_tools              | 命令行和诊断工具       | 独立工具集          |
-
 
 ## 2. 各模块的依赖关系
 
@@ -39,7 +40,8 @@
 | astra_components         | astra_rclcpp、astra_rcpputils     | 具体 DDS API           |
 | astra_tools              | 公开客户端 API、管理接口                   | 具体 DDS API           |
 
-需要补充一个设计细节：表格中的允许依赖是架构方向，不意味着所有模块必须直接链接。例如，astra_rclcpp 可以通过模板适配层使用 Protobuf 生成类型，但不一定需要直接依赖 astra_typesupport 的全部实现。
+需要补充一个设计细节：表格中的允许依赖是架构方向，不意味着所有模块必须直接链接。例如，astra_rclcpp 可以通过模板适配层使用
+Protobuf 生成类型，但不一定需要直接依赖 astra_typesupport 的全部实现。
 
 ## 3. 开发优先级
 
@@ -76,3 +78,21 @@ astra_rmw_fastrtps_cpp
 ### 第六阶段：运行时扩展
 
 astra_parameters、astra_components、astra_tools
+
+## 4. 基本开发要求
+
+- 代码风格使用google c++风格
+- 头文件扩展名格式 hpp
+- 源文件扩展名格式 cc
+- 文件命名格式 snak_case
+
+- 命名空间格式
+
+```c++
+astra::rcl
+astra::rclcpp
+astra::rmw
+astra::logging
+astra::clock
+astra::typesupport
+```
