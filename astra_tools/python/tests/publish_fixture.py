@@ -22,7 +22,9 @@
 
 It publishes one fixed payload -- the XCDR1 bytes the C++ codec fixture emitted --
 on one topic at a fixed rate, with the type identity of the registry fixture, and
-stops cleanly on SIGTERM. It publishes through astra_rclpy's byte level publisher --
+stops cleanly on SIGTERM. With --silent it still creates the publisher (so the topic
+is in the graph with its type identity) and publishes nothing, which is what the hz
+case about a topic without data reads. It publishes through astra_rclpy's byte level publisher --
 the layer the tools themselves are built on -- so the reader side of the test talks
 to a real process of the domain that is not the tool itself.
 """
@@ -47,6 +49,9 @@ def main():
     parser.add_argument("--domain-id", type=int, default=0)
     parser.add_argument("--backend", default=None)
     parser.add_argument("--rate-hz", type=int, default=20)
+    parser.add_argument("--silent", action="store_true",
+                        help="create the publisher and publish nothing (a topic that "
+                             "carries no data)")
     options = parser.parse_args()
     if options.rate_hz < 1:
         parser.error("--rate-hz needs a positive rate")
@@ -69,7 +74,8 @@ def main():
         sys.stdout.flush()
         period = 1.0 / options.rate_hz
         while not stopped:
-            publisher.publish(payload)
+            if not options.silent:
+                publisher.publish(payload)
             time.sleep(period)
     finally:
         publisher.fini()

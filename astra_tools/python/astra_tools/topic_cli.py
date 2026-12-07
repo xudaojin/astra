@@ -27,8 +27,9 @@ Five subcommands, in the shape ros2 offers them:
 * type   the type name of each named topic, one per line;
 * echo   the samples of one topic, decoded to YAML by default and as raw bytes
          with --raw (never silently: a type that is not installed is an error);
-* hz     the publishing rate of each named topic: one measurement window per
-         topic, then one summary row for each.
+* hz     the publishing rate of each named topic, window after window: one row
+         per topic per --window-ms, until --count windows are measured or the
+         operator interrupts it (the shape of ros2 topic hz).
 
 Everything above the codec is astra_rclpy: the context, the node, the graph queries,
 the type registry and the decoder all come from that package, and the commands below
@@ -41,6 +42,7 @@ answer included), 1 runtime failure, 2 usage error.
 
 import argparse
 import json
+import signal
 import sys
 import time
 
@@ -56,6 +58,10 @@ from . import yamlprint
 EXIT_OK = 0
 EXIT_RUNTIME = 1
 EXIT_USAGE = 2
+
+#: The --timeout-ms budget of a one-shot command when the option is not given. hz reads an
+#: absent option as "no limit" instead: it is a monitor, and it waits (section 2.1.1).
+_DEFAULT_TIMEOUT_MS = 2000
 
 _PROGRAM = "astra topic"
 
@@ -75,7 +81,7 @@ class _Failure(Exception):
         super().__init__(message)
 
 
-def _global_options(parser, defaults=True):
+def _global_options(parser, defaults=True, timeout_help=None):
     """-h/--help and the four options every command accepts, in one group.
 
     They share the argument group titled "Options", which is what keeps the help of
@@ -84,13 +90,18 @@ def _global_options(parser, defaults=True):
     defaults=False they stay silent when omitted, which is what keeps a value parsed
     before the command name from being overwritten.
 
+    timeout_help replaces the --timeout-ms help of a command that reads the option
+    differently (hz waits without a limit unless the option is given, section 2.1.1).
+
     Returns the group, so a command adds its own options to the same section.
     """
     options = parser.add_argument_group("Options")
     options.add_argument("-h", "--help", action="help",
                          help="show this help and exit")
     domain = 0 if defaults else argparse.SUPPRESS
-    timeout = 2000 if defaults else argparse.SUPPRESS
+    # None means "not given": main() gives a one-shot command its 2000 ms budget, while
+    # hz reads None as "wait for the first sample, no limit".
+    timeout = None if defaults else argparse.SUPPRESS
     backend = None if defaults else argparse.SUPPRESS
     json_default = False if defaults else argparse.SUPPRESS
     no_daemon = False if defaults else argparse.SUPPRESS
@@ -100,7 +111,8 @@ def _global_options(parser, defaults=True):
                          help="backend plugin name (default %s)"
                               % astra.rcl.DEFAULT_BACKEND_NAME)
     options.add_argument("--timeout-ms", type=_timeout, default=timeout,
-                         help="how long to wait for graph data (default 2000)")
+                         help=timeout_help or "how long to wait for graph data "
+                                              "(default 2000)")
     options.add_argument("--json", action="store_true", default=json_default,
                          help="machine readable output")
     options.add_argument("--no-daemon", action="store_true", default=no_daemon,
@@ -197,10 +209,17 @@ def populate(parser):
                               help="do not print the arrival time")
 
     hz = commands.add_parser("hz", add_help=False,
-                             help="publishing rate of each topic, one row per topic")
-    _global_options(hz, defaults=False).add_argument(
+                             help="publishing rate of each topic, window after window "
+                                  "until interrupted")
+    hz_options = _global_options(
+        hz, defaults=False,
+        timeout_help="give up with exit code 1 when a topic carried no sample within "
+                     "N ms (default: wait for one, no limit)")
+    hz_options.add_argument(
         "--window-ms", type=_window, default=1000,
         help="measurement window of each topic in ms (default 1000)")
+    hz_options.add_argument("--count", type=_positive_count, default=0,
+                            help="stop after N windows (default: until interrupted)")
     completers.topic_names(hz.add_argument("topics", nargs="+", metavar="topic"))
 
     _global_options(parser)
@@ -223,6 +242,10 @@ def main(argv=None):
     options = parser.parse_args(arguments)
     if options.command is None:
         parser.error("no subcommand given")
+    if options.command != "hz" and options.timeout_ms is None:
+        # An absent --timeout-ms is the one-shot budget of section 3.4; hz keeps None,
+        # which it reads as "wait for the first sample, no limit" (section 2.1.1).
+        options.timeout_ms = _DEFAULT_TIMEOUT_MS
     if options.command == "echo" and options.yaml and options.json:
         parser.error("--yaml and --json are exclusive")
     try:
@@ -611,97 +634,311 @@ def _command_echo(options):
         context.shutdown()
 
 
-def _measure_hz(node, topic, options):
-    """Arrival statistics of one topic over one measurement window.
+#: The columns of the hz table (section 4.1). The header is printed once for the whole
+#: run; the rows follow window after window.
+_HZ_HEADERS = ("TOPIC", "RATE (Hz)", "MIN (Hz)", "MAX (Hz)", "SAMPLES", "WINDOW (s)")
+_HZ_RIGHT_ALIGN = (False, True, True, True, True, True)
 
-    The reader lives no longer than its own window: `astra topic hz` with several
-    topics measures them one after the other on the same node, so the readers of
-    earlier topics do not accumulate. The returned dict is one row of the table and
-    one element of the JSON document.
+#: A window without a single sample is a status, not a failure (section 2.1.1): the row
+#: keeps the newest measurement it had and says why the numbers did not move.
+_HZ_NO_MESSAGE = "no_new_message"
+_HZ_NO_MESSAGE_TEXT = "no new message"
+_HZ_WAITING_TEXT = "no new message (waiting for %s to appear)"
+
+
+class _StopRequest(object):
+    """A SIGINT that only raises a flag (section 3.4).
+
+    The window loop is the only place that knows how to stop: it sits between two
+    windows, with the readers still registered and the table half printed. A handler
+    that tore the command down itself would reenter three levels of finally blocks,
+    so this one sets a flag and does nothing else -- which is also what makes a second
+    Ctrl-C a no-op instead of a traceback.
     """
-    # The rate needs arrivals only, so the reader is created from the identity the
-    # graph reports and its bytes are never decoded (section 2.1).
-    reader = node.create_generic_subscription(
-        topic.name, topic.type_name, topic.schema_hash, _READER_DEPTH,
-        capacity=_READER_CAPACITY)
-    try:
-        # Wait for the first sample: the graph can report a topic before its writer
-        # matched this reader, and a rate over an empty window would be a lie.
-        arrivals = []
-        deadline = toolkit.now_ms() + options.timeout_ms
-        while toolkit.now_ms() <= deadline:
-            if reader.take_serialized() is not None:
-                arrivals.append(time.monotonic_ns())
+
+    def __init__(self):
+        self.stopped = False
+        self._previous = None
+
+    def install(self):
+        try:
+            self._previous = signal.signal(signal.SIGINT, self._handle)
+        except ValueError:
+            # Not the main thread, so no handler: the caller keeps KeyboardInterrupt
+            # and _command_hz answers it the same way.
+            self._previous = None
+        return self
+
+    def _handle(self, signum, frame):
+        del signum, frame
+        self.stopped = True
+
+    def restore(self):
+        if self._previous is not None:
+            signal.signal(signal.SIGINT, self._previous)
+            self._previous = None
+
+
+class _HzReader(object):
+    """One named topic of `astra topic hz`: its record, its reader and its newest row.
+
+    A name the graph does not know yet -- or knows without a type identity a reader
+    could be matched to -- is not an error any more: the command polls the graph while
+    it runs, prints the waiting row, and starts measuring the moment the topic becomes
+    readable. The reader then lives for the rest of the command, so a window boundary
+    never costs a sample (section 2.1.1).
+    """
+
+    __slots__ = ("name", "topic", "reader", "previous", "deadline", "reported")
+
+    def __init__(self, name, timeout_ms):
+        self.name = name
+        self.topic = None
+        self.reader = None
+        #: The newest row that carried samples; a quiet window reports it again.
+        self.previous = None
+        #: None means no --timeout-ms was given: the command waits for a sample forever.
+        self.deadline = (None if timeout_ms is None
+                         else toolkit.now_ms() + max(0, timeout_ms))
+        self.reported = False
+
+    def attach(self, node):
+        """Create the reader once the graph can describe this topic."""
+        if self.reader is not None:
+            return
+        record = toolkit.topic_record(node, self.name)
+        if record is None:
+            return
+        try:
+            toolkit.require_usable_identity(record)
+        except toolkit.DiscoveryError as failure:
+            # In the graph, but nothing a reader could be matched to: say so once and keep
+            # the windows coming instead of turning a discovery race into an exit.
+            if not self.reported:
+                self.reported = True
+                sys.stderr.write("%s: %s\n" % (_PROGRAM, failure))
+            return
+        self.topic = record
+        # The rate needs arrivals only, so the reader is created from the identity the
+        # graph reports and its bytes are never decoded (section 2.1).
+        self.reader = node.create_generic_subscription(
+            record.name, record.type_name, record.schema_hash, _READER_DEPTH,
+            capacity=_READER_CAPACITY)
+
+    def drain(self, arrivals):
+        """Take what the queue of this window holds; one pass empties it."""
+        for _ in range(_READER_CAPACITY):
+            if self.reader.take_serialized() is None:
                 break
-            time.sleep(toolkit.stream_poll_seconds())
-        if not arrivals:
-            raise _Failure("no sample arrived on '%s' within %d ms; the topic exists but "
-                           "nothing matched this reader" % (topic.name, options.timeout_ms))
+            arrivals.append(time.monotonic_ns())
 
-        window_end = arrivals[0] + options.window_ms * 1000000
-        while toolkit.now_ms() * 1000000 <= window_end:
-            if reader.take_serialized() is not None:
-                arrivals.append(time.monotonic_ns())
-                if arrivals[-1] >= window_end:
-                    break
+    def overdue(self):
+        """True when an explicit --timeout-ms passed without a single sample."""
+        return (self.deadline is not None and self.previous is None
+                and toolkit.now_ms() >= self.deadline)
+
+    def destroy(self):
+        if self.reader is not None:
+            self.reader.destroy()
+            self.reader = None
+
+
+def _attach_pending(node, entries):
+    """Let the graph describe every topic that has no reader yet (section 2.1.1)."""
+    for entry in entries:
+        if entry.reader is None:
+            entry.attach(node)
+
+
+def _collect_window(entries, window_ns, stop, node):
+    """The take time (ns) of every sample each topic handed out inside one window.
+
+    The graph is polled while the window runs: a topic that appears in the middle of one
+    is measured in that same window instead of the next, and the rows of a topic that was
+    absent stay the waiting ones without delaying it.
+    """
+    arrivals = [[] for _ in entries]
+    started = time.monotonic_ns()
+    window_end = started + window_ns
+    poll_ns = toolkit.poll_interval_ms() * 1000000
+    next_poll = started
+    while not stop.stopped:
+        taken = False
+        for entry, window_arrivals in zip(entries, arrivals):
+            if entry.reader is not None:
+                before = len(window_arrivals)
+                entry.drain(window_arrivals)
+                taken = taken or len(window_arrivals) > before
+        now = time.monotonic_ns()
+        if now >= next_poll:
+            _attach_pending(node, entries)
+            next_poll = now + poll_ns
+        if now >= window_end:
+            break
+        if not taken:
+            time.sleep(min(toolkit.stream_poll_seconds(), (window_end - now) / 1e9))
+    return arrivals
+
+
+def _empty_row(entry, window_ms):
+    """The row of a topic that never delivered a sample: nothing to measure yet."""
+    return {"topic": entry.name,
+            "type_name": entry.topic.type_name if entry.topic is not None else "",
+            "samples": 0,
+            "window_ms": int(window_ms),
+            "rate_hz": 0.0,
+            "min_rate_hz": 0.0,
+            "max_rate_hz": 0.0,
+            "mean_interval_ms": 0.0,
+            "min_interval_ms": 0.0,
+            "max_interval_ms": 0.0,
+            "status": _HZ_NO_MESSAGE}
+
+
+def _measure_window(entry, arrivals, window_ms):
+    """One window of one topic: a row of the table and one NDJSON object (section 4.2).
+
+    A window with samples reports its own intervals: avg = (samples-1)/span, min =
+    1/max_interval, max = 1/min_interval, over the take times inside this window. Fewer
+    than two samples carry no interval, so the rates of such a window are 0.0.
+
+    A window without a sample does not clear the measurement: it reports samples 0 and
+    status no_new_message, and keeps the rate columns of the newest window that had
+    samples, so a topic that goes quiet still shows what it did before it went quiet.
+    """
+    if arrivals:
+        samples = len(arrivals)
+        span = (arrivals[-1] - arrivals[0]) / 1e9 if samples > 1 else 0.0
+        intervals = [(arrivals[index] - arrivals[index - 1]) / 1e9
+                     for index in range(1, samples)]
+        minimum_interval = min(intervals) if intervals else 0.0
+        maximum_interval = max(intervals) if intervals else 0.0
+        row = {"topic": entry.name,
+               "type_name": entry.topic.type_name,
+               "samples": samples,
+               "window_ms": int(window_ms),
+               "rate_hz": (samples - 1) / span if span > 0 else 0.0,
+               "min_rate_hz": 1.0 / maximum_interval if maximum_interval > 0 else 0.0,
+               "max_rate_hz": 1.0 / minimum_interval if minimum_interval > 0 else 0.0,
+               "mean_interval_ms": span / (samples - 1) * 1e3 if samples > 1 else 0.0,
+               "min_interval_ms": minimum_interval * 1e3,
+               "max_interval_ms": maximum_interval * 1e3,
+               "status": "ok"}
+        entry.previous = dict(row)
+        return row
+    if entry.previous is None:
+        return _empty_row(entry, window_ms)
+    row = dict(entry.previous)
+    row["samples"] = 0
+    row["window_ms"] = int(window_ms)
+    row["status"] = _HZ_NO_MESSAGE
+    return row
+
+
+def _row_cells(row):
+    """The cells of one row, in the order of _HZ_HEADERS."""
+    return [row["topic"],
+            toolkit.format_double(row["rate_hz"], 2),
+            toolkit.format_double(row["min_rate_hz"], 2),
+            toolkit.format_double(row["max_rate_hz"], 2),
+            str(row["samples"]),
+            toolkit.format_double(row["window_ms"] / 1e3, 3)]
+
+
+def _table_formatter(entries):
+    """The header line and a renderer for one row, widths fixed for the whole run.
+
+    format_table() takes its column widths from the rows it is handed, which fits a
+    table printed in one piece; this one gains a row every window, so the widths come
+    from what does not change while the command runs -- the header and the topic names
+    -- and the line of the hundredth window lines up with the line of the first.
+    """
+    widths = [len(header) for header in _HZ_HEADERS]
+    widths[0] = max([widths[0]] + [len(entry.name) for entry in entries])
+
+    def render(cells):
+        pieces = []
+        for column, cell in enumerate(cells):
+            if column + 1 == len(cells):
+                pieces.append(cell)
+            elif _HZ_RIGHT_ALIGN[column]:
+                pieces.append(cell.rjust(widths[column]))
+            else:
+                pieces.append(cell.ljust(widths[column]))
+        return "  ".join(pieces).rstrip() + "\n"
+
+    return render(_HZ_HEADERS), render
+
+
+def _print_windows(options, entries, stop, node):
+    """One row per topic per window, until --count is spent or the operator stops us.
+
+    Returns EXIT_RUNTIME only for an explicit --timeout-ms that passed without a single
+    sample; everything else -- a topic that is not in the graph yet, a window without a
+    sample -- is a row and the command keeps going (section 2.1.1).
+    """
+    header, render = _table_formatter(entries)
+    if not options.json:
+        sys.stdout.write(header)
+        sys.stdout.flush()
+    window_ns = options.window_ms * 1000000
+    measured = 0
+    while not stop.stopped and (not options.count or measured < options.count):
+        arrivals = _collect_window(entries, window_ns, stop, node)
+        # A window the interrupt cut short is not a measurement: what was measured are
+        # the windows that were printed.
+        if stop.stopped:
+            break
+        measured += 1
+        for entry, times in zip(entries, arrivals):
+            row = _measure_window(entry, times, options.window_ms)
+            if options.json:
+                sys.stdout.write(json.dumps(row) + "\n")
                 continue
-            time.sleep(toolkit.stream_poll_seconds())
-    finally:
-        reader.destroy()
-
-    samples = len(arrivals)
-    window_seconds = (arrivals[-1] - arrivals[0]) / 1e9
-    intervals = [(arrivals[index] - arrivals[index - 1]) / 1e9
-                 for index in range(1, samples)]
-    minimum_interval = min(intervals) if intervals else 0.0
-    maximum_interval = max(intervals) if intervals else 0.0
-    mean_interval = window_seconds / (samples - 1) if samples > 1 else 0.0
-    average_rate = (samples - 1) / window_seconds if window_seconds > 0 else 0.0
-    minimum_rate = 1.0 / maximum_interval if maximum_interval > 0 else 0.0
-    maximum_rate = 1.0 / minimum_interval if minimum_interval > 0 else 0.0
-    return {"topic": topic.name,
-            "type_name": topic.type_name,
-            "samples": samples,
-            "window_ms": int(window_seconds * 1e3),
-            "rate_hz": average_rate,
-            "min_rate_hz": minimum_rate,
-            "max_rate_hz": maximum_rate,
-            "mean_interval_ms": mean_interval * 1e3,
-            "min_interval_ms": minimum_interval * 1e3,
-            "max_interval_ms": maximum_interval * 1e3}
+            line = render(_row_cells(row))
+            if row["status"] == _HZ_NO_MESSAGE:
+                marker = (_HZ_WAITING_TEXT % entry.name if entry.reader is None
+                          else _HZ_NO_MESSAGE_TEXT)
+                line = line.rstrip("\n") + "  " + marker + "\n"
+            sys.stdout.write(line)
+        sys.stdout.flush()
+        late = [entry for entry in entries if entry.overdue()]
+        if late:
+            for entry in late:
+                sys.stderr.write(
+                    "%s: no sample arrived on '%s' within %d ms; --timeout-ms ends the run "
+                    "when nothing has arrived yet (without it hz keeps waiting)\n"
+                    % (_PROGRAM, entry.name, options.timeout_ms))
+            return EXIT_RUNTIME
+    return EXIT_OK
 
 
 def _command_hz(options):
-    """Measure every named topic in turn: one window each, one summary row each."""
+    """The publishing rate of every named topic, window after window.
+
+    Exit codes: 0 when --count windows were measured or the operator interrupted the
+    command, 1 only when an explicit --timeout-ms passed without a single sample, 2 for
+    a usage error. A topic that carries no data, or that is not in the graph yet, is a
+    waiting row per window -- never an exit (section 2.1.1).
+    """
     names = [toolkit.normalize_topic(topic) for topic in options.topics]
     context = _context(options)
     try:
         node = context.create_node("astra_tools_hz")
-        rows = []
-        for name in names:
-            topic = toolkit.wait_for_topic(node, name, options.timeout_ms)
-            if topic is None:
-                raise _Failure("the topic '%s' is not in the domain graph after %d ms; nothing "
-                               "is publishing to it" % (name, options.timeout_ms))
-            _require_usable_identity(topic)
-            rows.append(_measure_hz(node, topic, options))
-        if options.json:
-            sys.stdout.write(json.dumps({"topics": rows}) + "\n")
-            return EXIT_OK
-        table = [[row["topic"],
-                  toolkit.format_double(row["rate_hz"], 2),
-                  toolkit.format_double(row["min_rate_hz"], 2),
-                  toolkit.format_double(row["max_rate_hz"], 2),
-                  str(row["samples"]),
-                  toolkit.format_double(row["window_ms"] / 1e3, 3)]
-                 for row in rows]
-        sys.stdout.write(toolkit.format_table(
-            ["TOPIC", "RATE (Hz)", "MIN (Hz)", "MAX (Hz)", "SAMPLES", "WINDOW (s)"], table,
-            [False, True, True, True, True, True]))
+        entries = [_HzReader(name, options.timeout_ms) for name in names]
+        stop = _StopRequest().install()
+        try:
+            return _print_windows(options, entries, stop, node)
+        finally:
+            for entry in entries:
+                entry.destroy()
+            stop.restore()
+    except KeyboardInterrupt:
+        # A second Ctrl-C, or a caller that is not the main thread and so left the
+        # default handler in place: the command stops quietly either way.
         return EXIT_OK
     finally:
         context.shutdown()
-
 
 if __name__ == "__main__":
     sys.exit(main())

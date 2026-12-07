@@ -194,6 +194,45 @@ def _run_until(argv, env, probe=None, accepts=None):
         time.sleep(RETRY_INTERVAL_SECONDS)
 
 
+def _hz_rows(text):
+    """The measurement rows of one hz run: the header line is not a row."""
+    lines = [line for line in text.splitlines() if line.strip()]
+    if lines and lines[0].startswith("TOPIC"):
+        return lines[1:]
+    return lines
+
+
+def _hz_rate(row):
+    """The RATE column of one human readable hz row."""
+    return float(row.split()[1])
+
+
+def _hz_rates_in_range(text, rows, low=17.0, high=23.0):
+    """True when @p rows rows were printed and every one of them measured a rate."""
+    printed = _hz_rows(text)
+    if len(printed) != rows:
+        return False
+    for row in printed:
+        if "no new message" in row:
+            return False
+        if not low <= _hz_rate(row) <= high:
+            return False
+    return True
+
+
+def _hz_json_objects(text):
+    """The NDJSON objects of one hz run; an empty list when a line is not JSON."""
+    objects = []
+    for line in text.splitlines():
+        if not line.strip():
+            continue
+        try:
+            objects.append(json.loads(line))
+        except ValueError:
+            return []
+    return objects
+
+
 class RegistryPrefix(object):
     """A temporary install prefix carrying the registry fixture.
 
@@ -259,9 +298,19 @@ class TopicCommandCase(unittest.TestCase):
              "--topic", cls.second_topic, "--type-name", TYPE_NAME, "--schema-hash", SCHEMA_HASH,
              "--payload", os.path.join(cls.directory, "payload.bin"),
              "--domain-id", str(CODEC_DOMAIN), "--rate-hz", "20"], cls.env)
+        # A writer that never publishes: the topic is in the graph with its type identity
+        # and carries no sample, which is what the "no new message" row answers.
+        cls.silent_topic = "/astra_tools/silent"
+        cls.silent_publisher, _ = _start(
+            [sys.executable, os.path.join(TESTS_DIRECTORY, "publish_fixture.py"),
+             "--topic", cls.silent_topic, "--type-name", TYPE_NAME,
+             "--schema-hash", SCHEMA_HASH,
+             "--payload", os.path.join(cls.directory, "payload.bin"),
+             "--domain-id", str(CODEC_DOMAIN), "--silent"], cls.env)
 
     @classmethod
     def tearDownClass(cls):
+        _stop(cls.silent_publisher)
         _stop(cls.second_publisher)
         _stop(cls.publisher)
         shutil.rmtree(cls.directory, ignore_errors=True)
@@ -366,37 +415,174 @@ class TopicCommandCase(unittest.TestCase):
         self.assertEqual(completed.stdout, "")
 
     def testHzReportsARate(self):
-        completed = self._topic("hz", self.topic, "--window-ms", "300", "--json")
+        completed = _run_until(
+            [self.tool, "topic", "hz", self.topic, "--count", "1", "--window-ms", "300",
+             "--json", "--domain-id", str(CODEC_DOMAIN)], self.env, self._graph,
+            lambda done: done.returncode == 0 and any(
+                entry["samples"] > 1 for entry in _hz_json_objects(done.stdout)))
         self.assertEqual(completed.returncode, 0, _message(completed))
-        document = json.loads(completed.stdout)
-        entry = document["topics"][0]
+        entries = _hz_json_objects(completed.stdout)
+        self.assertEqual(len(entries), 1, completed.stdout)
+        entry = entries[0]
         self.assertEqual(entry["topic"], self.topic)
         self.assertGreater(entry["samples"], 1)
         self.assertGreater(entry["rate_hz"], 0.0)
+        self.assertEqual(entry["status"], "ok")
+
+    def testHzCountIsTheNumberOfWindows(self):
+        completed = _run_until(
+            [self.tool, "topic", "hz", self.topic, "--count", "3", "--window-ms", "500",
+             "--domain-id", str(CODEC_DOMAIN)], self.env, self._graph,
+            lambda done: done.returncode == 0 and _hz_rates_in_range(done.stdout, 3))
+        self.assertEqual(completed.returncode, 0, _message(completed))
+        rows = _hz_rows(completed.stdout)
+        # The header is printed once; --count counts measurement windows, not lines.
+        self.assertEqual(len(rows), 3, completed.stdout)
+        for row in rows:
+            self.assertTrue(row.startswith(self.topic), row)
+            self.assertGreaterEqual(_hz_rate(row), 17.0, completed.stdout)
+            self.assertLessEqual(_hz_rate(row), 23.0, completed.stdout)
+
+    def testHzJsonIsOneObjectPerWindow(self):
+        completed = _run_until(
+            [self.tool, "topic", "hz", self.topic, "--count", "3", "--window-ms", "300",
+             "--json", "--domain-id", str(CODEC_DOMAIN)], self.env, self._graph,
+            lambda done: done.returncode == 0 and all(
+                entry["samples"] > 0 for entry in _hz_json_objects(done.stdout))
+            and len(_hz_json_objects(done.stdout)) == 3)
+        self.assertEqual(completed.returncode, 0, _message(completed))
+        entries = _hz_json_objects(completed.stdout)
+        self.assertEqual(len(entries), 3, completed.stdout)
+        for entry in entries:
+            self.assertEqual(set(entry), {
+                "topic", "type_name", "samples", "window_ms", "rate_hz", "min_rate_hz",
+                "max_rate_hz", "mean_interval_ms", "min_interval_ms", "max_interval_ms",
+                "status"})
+            self.assertEqual(entry["topic"], self.topic)
+            self.assertEqual(entry["window_ms"], 300)
+            self.assertEqual(entry["status"], "ok")
+            self.assertGreater(entry["samples"], 0)
 
     def testHzOfTwoTopicsPrintsOneRowForEach(self):
-        completed = self._topic("hz", self.topic, self.second_topic, "--window-ms", "300")
+        completed = self._topic("hz", self.topic, self.second_topic, "--count", "1",
+                                "--window-ms", "300")
         self.assertEqual(completed.returncode, 0, _message(completed))
-        lines = [line for line in completed.stdout.splitlines() if line.strip()]
-        self.assertEqual(len(lines), 3, completed.stdout)
-        self.assertIn(self.topic, lines[1])
-        self.assertIn(self.second_topic, lines[2])
+        rows = _hz_rows(completed.stdout)
+        self.assertEqual(len(rows), 2, completed.stdout)
+        self.assertIn(self.topic, rows[0])
+        self.assertIn(self.second_topic, rows[1])
 
-    def testHzJsonCarriesOneEntryPerTopic(self):
-        completed = self._topic("hz", self.topic, self.second_topic, "--window-ms", "300",
-                                "--json")
+    def testHzJsonCarriesOneObjectPerTopicPerWindow(self):
+        completed = self._topic("hz", self.topic, self.second_topic, "--count", "2",
+                                "--window-ms", "300", "--json")
         self.assertEqual(completed.returncode, 0, _message(completed))
-        document = json.loads(completed.stdout)
-        self.assertEqual([entry["topic"] for entry in document["topics"]],
-                         [self.topic, self.second_topic])
-        for entry in document["topics"]:
-            self.assertGreater(entry["samples"], 1)
-            self.assertGreater(entry["rate_hz"], 0.0)
+        entries = _hz_json_objects(completed.stdout)
+        self.assertEqual(len(entries), 4, completed.stdout)
+        self.assertEqual([entry["topic"] for entry in entries],
+                         [self.topic, self.second_topic] * 2)
 
-    def testHzOfAnUnknownTopicFails(self):
-        completed = self._topic("hz", "/topic_absent", "--window-ms", "300", once=True)
-        self.assertEqual(completed.returncode, 1)
-        self.assertIn("not in the domain graph", completed.stderr)
+    def testHzOfATopicWithoutDataKeepsPrintingNoNewMessage(self):
+        """A topic in the graph with nothing on the wire is a row, not a failure."""
+        completed = self._topic("hz", self.silent_topic, "--count", "3",
+                                "--window-ms", "300", "--timeout-ms", "20000")
+        self.assertEqual(completed.returncode, 0, _message(completed))
+        rows = _hz_rows(completed.stdout)
+        self.assertEqual(len(rows), 3, completed.stdout)
+        for row in rows:
+            self.assertIn(self.silent_topic, row)
+            self.assertIn("no new message", row)
+
+    def testHzOfAnAbsentTopicWaitsInsteadOfFailing(self):
+        """Nothing at all on the name: two waiting rows and exit code 0 (2.1.1)."""
+        completed = self._topic("hz", "/no/such/topic", "--count", "2",
+                                "--window-ms", "300", "--timeout-ms", "20000", once=True)
+        self.assertEqual(completed.returncode, 0, _message(completed))
+        rows = _hz_rows(completed.stdout)
+        self.assertEqual(len(rows), 2, completed.stdout)
+        for row in rows:
+            self.assertIn("no new message (waiting for /no/such/topic to appear)", row)
+
+    def testHzStartsMeasuringWhenThePublisherAppears(self):
+        """A name the graph does not know yet is watched, not rejected (2.1.1)."""
+        topic = "/astra_tools/late"
+        completed, stderr = self._run_while_publishing(topic, "--count", "14",
+                                                       "--window-ms", "400")
+        rows = _hz_rows(completed)
+        self.assertEqual(len(rows), 14, completed)
+        self.assertIn("no new message", rows[0])
+        measured = [row for row in rows if "no new message" not in row]
+        self.assertTrue(measured, "no window reported a rate: %s" % completed)
+        self.assertGreaterEqual(_hz_rate(measured[-1]), 17.0, completed)
+        self.assertLessEqual(_hz_rate(measured[-1]), 23.0, completed)
+
+    def testHzOfAQuietTopicKeepsItsLastMeasurement(self):
+        """A window without a sample keeps the rates it measured (samples says why)."""
+        topic = "/astra_tools/stops"
+        completed, _ = self._run_while_publishing(
+            topic, "--count", "20", "--window-ms", "300", "--json", stop_after=2.0)
+        entries = _hz_json_objects(completed)
+        self.assertEqual(len(entries), 20, completed)
+        quiet = [entry for entry in entries if entry["status"] == "no_new_message"]
+        self.assertTrue(quiet, "no quiet window in %s" % completed)
+        self.assertEqual(quiet[-1]["samples"], 0)
+        # The last measurement survives the quiet windows instead of falling back to 0.
+        self.assertGreaterEqual(quiet[-1]["rate_hz"], 17.0, completed)
+
+    def _run_while_publishing(self, topic, *arguments, **options):
+        """Run hz on @p topic and start its publisher a second into the run.
+
+        @a options["stop_after"] stops the publisher that many seconds after it became
+        ready, so a case can also watch a topic go quiet.
+        """
+        process = subprocess.Popen(
+            [self.tool, "topic", "hz", topic] + list(arguments)
+            + ["--domain-id", str(CODEC_DOMAIN)], env=self.env,
+            stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+        publisher = None
+        try:
+            time.sleep(1.0)
+            publisher, _ = _start(
+                [sys.executable, os.path.join(TESTS_DIRECTORY, "publish_fixture.py"),
+                 "--topic", topic, "--type-name", TYPE_NAME, "--schema-hash", SCHEMA_HASH,
+                 "--payload", os.path.join(self.directory, "payload.bin"),
+                 "--domain-id", str(CODEC_DOMAIN), "--rate-hz", "20"], self.env)
+            if options.get("stop_after") is not None:
+                time.sleep(options["stop_after"])
+                _stop(publisher)
+            stdout, stderr = process.communicate(timeout=180)
+        finally:
+            if publisher is not None:
+                _stop(publisher)
+                for stream in (publisher.stdout, publisher.stderr):
+                    stream.close()
+            _stop(process)
+        self.assertEqual(process.returncode, 0, stderr)
+        return stdout, stderr
+
+    def testHzKeepsWaitingWithoutATimeout(self):
+        """No --timeout-ms: the command waits for a sample forever, Ctrl-C ends it."""
+        process = subprocess.Popen(
+            [self.tool, "topic", "hz", self.silent_topic, "--window-ms", "500",
+             "--domain-id", str(CODEC_DOMAIN)], env=self.env,
+            stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+        try:
+            time.sleep(3.0)
+            process.send_signal(signal.SIGINT)
+            stdout, stderr = process.communicate(timeout=60)
+        finally:
+            _stop(process)
+        self.assertEqual(process.returncode, 0, stderr)
+        self.assertNotIn("Traceback", stderr)
+        rows = _hz_rows(stdout)
+        self.assertGreaterEqual(len(rows), 2, stdout)
+        self.assertIn("no new message", rows[-1])
+
+    def testHzGivesUpWhenAnExplicitTimeoutPasses(self):
+        completed = self._topic("hz", self.silent_topic, "--count", "5",
+                                "--window-ms", "300", "--timeout-ms", "500", once=True)
+        self.assertEqual(completed.returncode, 1, _message(completed))
+        self.assertIn("500 ms", completed.stderr)
+        self.assertIn(self.silent_topic, completed.stderr)
 
     def testTypePrintsTheTypeNameOfOneTopic(self):
         completed = self._topic("type", self.topic)
@@ -435,7 +621,8 @@ class TopicCommandCase(unittest.TestCase):
     def testUsageErrorsExitWithTwo(self):
         for arguments in (["echo"], ["info"], ["type"], ["hz"],
                           ["echo", "--yaml", "--json", self.topic],
-                          ["echo", self.topic, "--count", "0"]):
+                          ["echo", self.topic, "--count", "0"],
+                          ["hz", self.topic, "--count", "0"]):
             completed = _run([self.tool, "topic"] + arguments, env=self.env)
             self.assertEqual(completed.returncode, 2, arguments)
         completed = _run([self.tool, "topic", "list", "--domain-id", "not-a-number"],

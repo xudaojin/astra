@@ -102,7 +102,10 @@ set(_astra_tools_python_root "${ASTRA_TOOLS_INSTALL_DIR}/${ASTRA_TOOLS_DATADIR}/
 set(_astra_tools_environment
     "PATH=${_astra_tools_python_dir}:/usr/local/bin:/usr/bin:/bin"
     "PYTHONPATH=${_astra_tools_python_root}"
-    "LD_LIBRARY_PATH=${ASTRA_TOOLS_INSTALL_DIR}/${ASTRA_TOOLS_LIBDIR}")
+    "LD_LIBRARY_PATH=${ASTRA_TOOLS_INSTALL_DIR}/${ASTRA_TOOLS_LIBDIR}"
+    # A private runtime dir: `topic list` auto-starts a graph daemon, and without this
+    # the test reuses the daemon of the real user session and leaves it running.
+    "XDG_RUNTIME_DIR=${ASTRA_TOOLS_INSTALL_DIR}/daemon-runtime")
 if (NOT EXISTS "${_astra_tools_python_root}/astra_tools/astra_cli.py")
     message(FATAL_ERROR "the installed prefix carries no package at ${_astra_tools_python_root}/astra_tools")
 endif ()
@@ -131,6 +134,17 @@ if (NOT _astra_tools_result EQUAL 0)
 endif ()
 if (NOT _astra_tools_output MATCHES "planned")
     message(FATAL_ERROR "the installed `astra --help` does not list the planned groups: \n${_astra_tools_output}")
+endif ()
+
+# Stop the daemon the commands above auto-started, so a test run leaves no process behind.
+execute_process(
+    COMMAND ${CMAKE_COMMAND} -E env ${_astra_tools_environment} "${_astra_tools_astra}" daemon stop
+    RESULT_VARIABLE _astra_tools_daemon_result
+    OUTPUT_VARIABLE _astra_tools_daemon_output
+    ERROR_VARIABLE _astra_tools_daemon_error
+    TIMEOUT 60)
+if (NOT _astra_tools_daemon_result EQUAL 0)
+    message(FATAL_ERROR "the installed `astra daemon stop` exited with ${_astra_tools_daemon_result}: ${_astra_tools_daemon_output} ${_astra_tools_daemon_error}")
 endif ()
 
 message(STATUS "astra_tools: ${ASTRA_TOOLS_INSTALL_DIR} installs and runs bin/astra")

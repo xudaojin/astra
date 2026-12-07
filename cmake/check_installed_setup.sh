@@ -47,8 +47,13 @@ fail() {
 
 # A bash or sh snippet with an empty environment: $1 is the prefix, further arguments
 # follow it. Nothing of the build tree and nothing of a previous install leaks in.
-in_bash() { _snippet=$1; shift; env -i bash -c "${_snippet}" astra-setup-check "${prefix}" "$@"; }
-in_sh() { _snippet=$1; shift; env -i sh -c "${_snippet}" astra-setup-check "${prefix}" "$@"; }
+# XDG_RUNTIME_DIR keeps this check out of the real user session: the first graph
+# command auto-starts a daemon, and without a private runtime dir it would socket
+# into /tmp/astra (or /run/user/<uid>) and outlive the test.
+_runtime_dir="${prefix%/}/.setup-check-runtime"
+mkdir -p "${_runtime_dir}"
+in_bash() { _snippet=$1; shift; env -i XDG_RUNTIME_DIR="${_runtime_dir}" bash -c "${_snippet}" astra-setup-check "${prefix}" "$@"; }
+in_sh() { _snippet=$1; shift; env -i XDG_RUNTIME_DIR="${_runtime_dir}" sh -c "${_snippet}" astra-setup-check "${prefix}" "$@"; }
 
 # --- the three files the install carries -------------------------------------
 for _script in setup.sh setup.bash setup.zsh; do
@@ -181,5 +186,12 @@ output=$(env -i ASTRA_TRACE_SETUP_FILES=1 bash -c '. "$1/setup.bash"' \
 [ "${output}" = "# . \"${prefix}/setup.sh\"" ] ||
     fail "the trace line is not the one setup.sh prints" "${output}"
 pass "sourcing is silent, and ASTRA_TRACE_SETUP_FILES=1 prints the one trace line"
+
+# `astra topic list` above auto-started a graph daemon in the private runtime dir.
+# Stop it here, so the check leaves no process behind (a daemon is meant to outlive
+# a command, but not the check that created it).
+output=$(in_bash '. "$1/setup.bash" && astra daemon stop' 2>&1) ||
+    fail "stopping the daemon the check started failed" "${output}"
+pass "the daemon the check started is stopped again"
 
 printf '  %d checks passed\n' "${checks}"
