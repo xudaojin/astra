@@ -107,19 +107,38 @@ namespace astra
                                  "topic '%s'",
                                  type_spec_.type_name.c_str(), topic_.c_str());
             }
+            if (serialized.size > 0 && serialized.buffer == nullptr)
+            {
+                return SetErrorf(ASTRA_RCL_RET_SERIALIZE_FAILED,
+                                 "publish: the type support reported %zu bytes with a null buffer", serialized.size);
+            }
+            return Deliver(serialized.buffer, serialized.size, "publish");
+        }
 
+        astra_rcl_ret_t PublisherState::PublishSerialized(const void* bytes, std::size_t size)
+        {
+            if (bytes == nullptr && size > 0)
+            {
+                return SetErrorf(ASTRA_RCL_RET_INVALID_ARGUMENT,
+                                 "publish_serialized: %zu bytes were passed with a null buffer", size);
+            }
+            std::lock_guard<std::mutex> lock(mutex_);
+            if (publisher_ == nullptr)
+            {
+                return SetErrorf(ASTRA_RCL_RET_NOT_INITIALIZED,
+                                 "publish_serialized: the publisher is finished (topic '%s')", topic_.c_str());
+            }
+            return Deliver(static_cast<const std::uint8_t*>(bytes), size, "publish_serialized");
+        }
+
+        astra_rcl_ret_t PublisherState::Deliver(const std::uint8_t* bytes, std::size_t size, const char* where)
+        {
             rmw::SerializedMessage outgoing;
             outgoing.type_name = type_spec_.type_name;
             outgoing.schema_hash = type_spec_.schema_hash;
-            if (serialized.size > 0)
+            if (size > 0)
             {
-                if (serialized.buffer == nullptr)
-                {
-                    return SetErrorf(ASTRA_RCL_RET_SERIALIZE_FAILED,
-                                     "publish: the type support reported %zu bytes with a null buffer",
-                                     serialized.size);
-                }
-                outgoing.payload.assign(serialized.buffer, serialized.buffer + serialized.size);
+                outgoing.payload.assign(bytes, bytes + size);
             }
             outgoing.sequence_number = ++sequence_;
 
@@ -133,7 +152,7 @@ namespace astra
             const rmw::Result published = publisher_->Publish(outgoing);
             if (!published)
             {
-                return FromRmwResult(published, "publish");
+                return FromRmwResult(published, where);
             }
             return ASTRA_RCL_RET_OK;
         }
@@ -244,6 +263,27 @@ astra_rcl_ret_t astra_rcl_publish(astra_rcl_publisher_t* publisher, const void* 
                                              "publish: the publisher is not initialized or already finished");
             }
             return state->Publish(message);
+        });
+}
+
+astra_rcl_ret_t astra_rcl_publish_serialized(astra_rcl_publisher_t* publisher, const void* bytes, size_t size)
+{
+    return astra::rcl::Guarded(
+        "publish_serialized",
+        [&]() -> astra_rcl_ret_t
+        {
+            if (publisher == nullptr)
+            {
+                return astra::rcl::SetErrorf(ASTRA_RCL_RET_INVALID_ARGUMENT, "publish_serialized: publisher is null");
+            }
+            auto* state = astra::rcl::StateOf<astra::rcl::PublisherState>(publisher->impl);
+            if (state == nullptr)
+            {
+                return astra::rcl::SetErrorf(
+                    ASTRA_RCL_RET_NOT_INITIALIZED,
+                    "publish_serialized: the publisher is not initialized or already finished");
+            }
+            return state->PublishSerialized(bytes, size);
         });
 }
 

@@ -31,8 +31,8 @@ ABI，进程级注册表把「组件名 → 工厂」集中起来，ComponentCon
 1. **不做进程编排/节点发现**：不启动进程、不做 launch，也不做跨进程注册表。注册表是
    **进程级**的（D12），跨进程发现属于 astra_tools 的能力边界（D11）。
 2. **不做参数传递**：组件的配置参数属于 astra_parameters；组件只拿到容器注入的 Node。
-3. **不定义消息类型**：测试夹具的消息来自 astra_idl 生成（package
-   `astra.test.components.v1`，D9），本模块不含产品 .proto。
+3. **不定义消息类型**：测试夹具的消息来自 astra_idl 生成（模块
+   `astra.test.components.v1`，定义在 `test/idl/components_test.idl`，D9），本模块不含产品消息定义。
 4. **不替代 rclcpp 的 executor**：容器持有一个 SingleThreadedExecutor，不实现新的执行策略，
    也不把 executor 暴露成第二套 API。
 5. **不提供 C 用户 API**：三个 `astra_component_*` 符号是**插件 ABI**，不是给用户程序调用的

@@ -20,29 +20,30 @@
 #include <gtest/gtest.h>
 
 #include "astra/logging/alog.hpp"
+#include "astra/logging/kind.hpp"
 #include "astra/logging/logger.hpp"
 #include "astra/logging/logging.hpp"
-#include "astra/logging/severity.hpp"
 
 // This executable exists to observe the state *before* initialize(): it is the
 // only translation unit in the suite that is allowed to assume a pristine
 // process-wide logging state.
 namespace logging = astra::logging;
 
-TEST(DefaultsTest, UninitializedLoggingUsesConsoleAndInfo)
+TEST(DefaultsTest, UninitializedLoggingUsesConsoleAndTrace)
 {
     logging::Logger& logger = logging::get_logger("defaults.before_initialize");
-    EXPECT_EQ(logging::Severity::Info, logger.level());
-    EXPECT_FALSE(logger.should_log(logging::Severity::Debug));
-    EXPECT_TRUE(logger.should_log(logging::Severity::Info));
-    EXPECT_TRUE(logger.should_log(logging::Severity::Warn));
-    EXPECT_EQ(logging::Severity::Info, logging::default_level());
+    EXPECT_EQ(logging::Kind::Trace, logger.level());
+    EXPECT_TRUE(logger.should_log(logging::Kind::Trace));
+    EXPECT_TRUE(logger.should_log(logging::Kind::Info));
+    EXPECT_EQ(logging::Kind::Trace, logging::default_level());
 
+    // The default level is the zero value, so nothing is filtered out of the box:
+    // ALOGT reaches the console without anyone calling set_default_level().
     const logging::Statistics before = logging::statistics();
-    ALOGD << "filtered before initialize";
+    ALOGT << "trace before initialize";
     ALOGI << "console before initialize";
     const logging::Statistics after = logging::statistics();
-    EXPECT_EQ(before.written + 1u, after.written);
+    EXPECT_EQ(before.written + 2u, after.written);
     EXPECT_EQ(before.dropped, after.dropped);
 }
 
@@ -57,11 +58,25 @@ TEST(DefaultsTest, ShutdownWithoutInitializeIsSafe)
     EXPECT_EQ(before.dropped, after.dropped);
 }
 
-TEST(DefaultsTest, InitializeRestoresTheDefaultPath)
+TEST(DefaultsTest, InitializeArmsTheDefaultPathAndKeepsTrace)
 {
     logging::initialize();
     logging::initialize();
+    EXPECT_EQ(logging::Kind::Trace, logging::default_level());
     const logging::Statistics before = logging::statistics();
+    ALOGT << "trace after initialize";
     ALOGW << "warn after initialize";
+    EXPECT_EQ(before.written + 2u, logging::statistics().written);
+}
+
+TEST(DefaultsTest, InitializeKeepsAnExplicitlyConfiguredDefaultLevel)
+{
+    logging::set_default_level(logging::Kind::Warn);
+    logging::initialize();
+    EXPECT_EQ(logging::Kind::Warn, logging::default_level());
+    const logging::Statistics before = logging::statistics();
+    ALOGT << "filtered trace after warn";
+    ALOGW << "kept warn";
     EXPECT_EQ(before.written + 1u, logging::statistics().written);
+    logging::set_default_level(logging::Kind::Trace);
 }

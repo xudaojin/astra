@@ -25,9 +25,9 @@
 #include <mutex>
 #include <string>
 
+#include "astra/logging/kind.hpp"
 #include "astra/logging/log_record.hpp"
 #include "astra/logging/logger.hpp"
-#include "astra/logging/severity.hpp"
 
 namespace astra::logging
 {
@@ -52,8 +52,8 @@ namespace astra::logging
             std::map<std::string, std::unique_ptr<Logger>> loggers_;
         };
 
-        /// Level inherited by loggers without an override (kWarn by default).
-        Severity effective_default_level();
+        /// Level inherited by loggers without an override (Kind::Trace by default).
+        Kind effective_default_level();
 
         /// Apply the active dispatch mode to one already filtered record.
         void dispatch(const LogRecord& record);

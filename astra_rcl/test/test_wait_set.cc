@@ -33,7 +33,7 @@
 #include "astra/rcl/subscription.hpp"
 #include "astra/rcl/wait_set.hpp"
 
-#include "protobuf_type_support.hpp"
+#include "idl_type_support.hpp"
 #include "rcl_test_support.hpp"
 
 namespace
@@ -80,7 +80,7 @@ namespace
         void Publish()
         {
             GearReport message;
-            message.set_gear(1);
+            message.gear = 1;
             ASSERT_EQ(ASTRA_RCL_RET_OK, astra_rcl_publish(&publisher_, &message)) << LastError();
         }
 
@@ -342,5 +342,5 @@ TEST_F(WaitSetTest, FiniIsIdempotentAndDoesNotTouchTheEntities)
     bool taken = false;
     ASSERT_EQ(ASTRA_RCL_RET_OK, astra_rcl_take(&subscription_, &message, &taken)) << LastError();
     EXPECT_TRUE(taken);
-    EXPECT_EQ(1U, message.gear());
+    EXPECT_EQ(1U, message.gear);
 }

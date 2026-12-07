@@ -34,7 +34,7 @@ namespace astra
         /// Result; a backend must never print to stdout/stderr on its own, so that a
         /// reused plugin cannot bypass the host logging policy.
         ///
-        /// Severity scale (the values are part of the contract, the wording is not):
+        /// Level scale (the values are part of the contract, the wording is not):
         ///   0 = debug, 1 = info, 2 = warning, 3 = error.
         struct LogSink
         {
@@ -45,7 +45,7 @@ namespace astra
             /// could re-enter, so the implementation may call back into astra. @p message
             /// is null terminated and points at storage owned by the backend that stays
             /// valid only for the duration of the call.
-            void (*log)(void* user_data, int severity, const char* message) = nullptr;
+            void (*log)(void* user_data, int level, const char* message) = nullptr;
             /// Opaque pointer handed back to @c log unchanged.
             void* user_data = nullptr;
         };

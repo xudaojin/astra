@@ -30,13 +30,13 @@
 namespace astra::logging
 {
 
-    LogStream::LogStream(Severity severity, const char* file, int line, const char* logger_name) :
-        logger_(&get_logger(logger_name != nullptr ? logger_name : kDefaultLoggerName)), severity_(severity),
-        file_(file != nullptr ? file : ""), line_(line), active_(false)
+    LogStream::LogStream(Kind kind, const char* file, int line, const char* function, const char* logger_name) :
+        logger_(&get_logger(logger_name != nullptr ? logger_name : kDefaultLoggerName)), kind_(kind),
+        file_(file != nullptr ? file : ""), line_(line), function_(function != nullptr ? function : ""), active_(false)
     {
         // The filter runs before any operator<< so a suppressed statement never
         // formats its arguments.
-        active_ = logger_->should_log(severity_);
+        active_ = logger_->should_log(kind_);
     }
 
     LogStream::~LogStream()
@@ -51,9 +51,10 @@ namespace astra::logging
         {
             record.stamp_ns = stamp;
         }
-        record.severity = severity_;
+        record.kind = kind_;
         record.logger_name = logger_->name();
         record.file = file_;
+        record.function = function_;
         record.line = line_;
         record.thread_id = astra_rcutils_get_tid();
         record.process_id = astra_rcutils_get_pid();

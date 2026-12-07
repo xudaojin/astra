@@ -30,7 +30,8 @@
 #include <mutex>
 #include <thread>
 
-#include "rclcpp_test.pb.h"
+#include "astra_test_rclcpp_v1_GearReport.hpp"
+#include "astra_test_rclcpp_v1_VehicleState.hpp"
 #include "rclcpp_test_support.hpp"
 
 namespace
@@ -114,7 +115,7 @@ namespace
         VehicleState MakeState(double speed)
         {
             VehicleState message;
-            message.set_speed_mps(speed);
+            message.speed_mps = speed;
             return message;
         }
 

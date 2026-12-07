@@ -33,7 +33,8 @@
 #include <thread>
 #include <vector>
 
-#include "rclcpp_test.pb.h"
+#include "astra_test_rclcpp_v1_GearReport.hpp"
+#include "astra_test_rclcpp_v1_VehicleState.hpp"
 #include "rclcpp_test_support.hpp"
 
 namespace
@@ -51,7 +52,7 @@ namespace
     VehicleState MakeState(double speed)
     {
         VehicleState message;
-        message.set_speed_mps(speed);
+        message.speed_mps = speed;
         return message;
     }
 
@@ -78,7 +79,7 @@ namespace
             [&](std::shared_ptr<const VehicleState> message)
             {
                 std::lock_guard<std::mutex> lock(mutex);
-                order.push_back(message->speed_mps());
+                order.push_back(message->speed_mps);
             },
             astra_rclcpp_test::IntraProcessSubscription());
 
@@ -111,12 +112,12 @@ namespace
             "/test/throwing", QoS(10),
             [&](std::shared_ptr<const VehicleState> message)
             {
-                if (message->speed_mps() == 2.0)
+                if (message->speed_mps == 2.0)
                 {
                     throw std::runtime_error("callback failure");
                 }
                 std::lock_guard<std::mutex> lock(mutex);
-                delivered.push_back(message->speed_mps());
+                delivered.push_back(message->speed_mps);
             },
             astra_rclcpp_test::IntraProcessSubscription());
 

@@ -20,14 +20,49 @@
 #include "astra/rcl/detail/state.hpp"
 
 #include <cstdint>
+#include <cstring>
 #include <memory>
 #include <string>
 #include <utility>
+
+#include "astra/rcutils/allocator.hpp"
 
 namespace astra
 {
     namespace rcl
     {
+        namespace
+        {
+            /// Copy @p value into an owned C string, or return null when the allocator fails.
+            char* CopySerializedString(const std::string& value, const astra_rcutils_allocator_t& allocator)
+            {
+                auto* copy = static_cast<char*>(astra_rcutils_allocate(value.size() + 1, &allocator));
+                if (copy == nullptr)
+                {
+                    return nullptr;
+                }
+                std::memcpy(copy, value.c_str(), value.size() + 1);
+                return copy;
+            }
+
+            /// Release what an earlier take put into @p sample, keeping the struct usable and its
+            /// allocator unchanged.
+            void ReleaseSerializedPayload(astra_rcl_sample_t* sample, const astra_rcutils_allocator_t& allocator)
+            {
+                astra_rcutils_deallocate(sample->type_name, &allocator);
+                astra_rcutils_deallocate(sample->schema_hash, &allocator);
+                astra_rcutils_deallocate(sample->payload.buffer, &allocator);
+                sample->type_name = nullptr;
+                sample->schema_hash = nullptr;
+                sample->payload.buffer = nullptr;
+                sample->payload.size = 0;
+                sample->payload.capacity = 0;
+                sample->sequence_number = 0;
+                sample->stamp_sec = 0;
+                sample->stamp_nanosec = 0;
+            }
+
+        } // namespace
 
         SubscriptionState::SubscriptionState(NodeState* node, std::unique_ptr<rmw::Subscription> subscription,
                                              std::string topic, TypeSpec type_spec, rmw::Qos qos) :
@@ -68,19 +103,8 @@ namespace astra
 
         rmw::Participant* SubscriptionState::participant() noexcept { return node_->participant(); }
 
-        astra_rcl_ret_t SubscriptionState::Take(void* message, bool* taken)
+        astra_rcl_ret_t SubscriptionState::TakeEnvelope(rmw::SerializedMessage* incoming, bool* taken)
         {
-            if (message == nullptr || taken == nullptr)
-            {
-                if (taken != nullptr)
-                {
-                    *taken = false;
-                }
-                return SetErrorf(ASTRA_RCL_RET_INVALID_ARGUMENT, "take: message and taken must not be null");
-            }
-            *taken = false;
-
-            rmw::SerializedMessage incoming;
             {
                 std::lock_guard<std::mutex> lock(mutex_);
                 if (subscription_ == nullptr)
@@ -89,7 +113,7 @@ namespace astra
                                      topic_.c_str());
                 }
                 bool has_more = false;
-                const rmw::Result result = subscription_->Take(&incoming, taken, &has_more);
+                const rmw::Result result = subscription_->Take(incoming, taken, &has_more);
                 if (!result)
                 {
                     *taken = false;
@@ -104,7 +128,7 @@ namespace astra
             // The rcl half of the type guard (docs/02-wire-protocol.md §3): bytes of another
             // type identity are dropped here and never reach the deserializer, whatever the
             // backend did.
-            if (incoming.type_name != type_spec_.type_name || incoming.schema_hash != type_spec_.schema_hash)
+            if (incoming->type_name != type_spec_.type_name || incoming->schema_hash != type_spec_.schema_hash)
             {
                 // The sample was already consumed from the backend queue: it is dropped, and the
                 // caller must not believe it received anything.
@@ -112,8 +136,29 @@ namespace astra
                 return SetErrorf(ASTRA_RCL_RET_MESSAGE_TYPE_MISMATCH,
                                  "take: dropped a sample of type '%s' (schema '%s') on topic '%s'; this "
                                  "subscription expects '%s' (schema '%s')",
-                                 incoming.type_name.c_str(), incoming.schema_hash.c_str(), topic_.c_str(),
+                                 incoming->type_name.c_str(), incoming->schema_hash.c_str(), topic_.c_str(),
                                  type_spec_.type_name.c_str(), type_spec_.schema_hash.c_str());
+            }
+            return ASTRA_RCL_RET_OK;
+        }
+
+        astra_rcl_ret_t SubscriptionState::Take(void* message, bool* taken)
+        {
+            if (message == nullptr || taken == nullptr)
+            {
+                if (taken != nullptr)
+                {
+                    *taken = false;
+                }
+                return SetErrorf(ASTRA_RCL_RET_INVALID_ARGUMENT, "take: message and taken must not be null");
+            }
+            *taken = false;
+
+            rmw::SerializedMessage incoming;
+            const astra_rcl_ret_t status = TakeEnvelope(&incoming, taken);
+            if (status != ASTRA_RCL_RET_OK || !*taken)
+            {
+                return status;
             }
 
             astra_rcl_serialized_message_t view{};
@@ -129,6 +174,67 @@ namespace astra
                                  "take: the bytes of a sample of type '%s' on topic '%s' are not a valid "
                                  "encoding of that type",
                                  type_spec_.type_name.c_str(), topic_.c_str());
+            }
+            return ASTRA_RCL_RET_OK;
+        }
+
+        astra_rcl_ret_t SubscriptionState::TakeSerialized(astra_rcl_sample_t* sample, bool* taken)
+        {
+            if (sample == nullptr || taken == nullptr)
+            {
+                if (taken != nullptr)
+                {
+                    *taken = false;
+                }
+                return SetErrorf(ASTRA_RCL_RET_INVALID_ARGUMENT, "take_serialized: sample and taken must not be null");
+            }
+            *taken = false;
+
+            // The allocator of the sample is the one the caller passed to
+            // astra_rcl_sample_init(); a zero-initialized struct means the process default.
+            astra_rcutils_allocator_t allocator = ToRcutilsAllocator(sample->payload.allocator);
+            if (sample->payload.allocator.allocate == nullptr || !astra_rcl_allocator_is_valid(&sample->payload.allocator))
+            {
+                allocator = astra_rcutils_get_default_allocator();
+                sample->payload.allocator = ToRclAllocator(allocator);
+            }
+            // A sample that is already filled is released first: the bytes of an earlier call
+            // must never be reported as the payload of this one.
+            ReleaseSerializedPayload(sample, allocator);
+
+            rmw::SerializedMessage incoming;
+            const astra_rcl_ret_t status = TakeEnvelope(&incoming, taken);
+            if (status != ASTRA_RCL_RET_OK || !*taken)
+            {
+                return status;
+            }
+
+            sample->type_name = CopySerializedString(incoming.type_name, allocator);
+            if (sample->type_name == nullptr)
+            {
+                return SetErrorf(ASTRA_RCL_RET_BAD_ALLOC, "take_serialized: out of memory (type_name)");
+            }
+            sample->schema_hash = CopySerializedString(incoming.schema_hash, allocator);
+            if (sample->schema_hash == nullptr)
+            {
+                return SetErrorf(ASTRA_RCL_RET_BAD_ALLOC, "take_serialized: out of memory (schema_hash)");
+            }
+            sample->sequence_number = incoming.sequence_number;
+            sample->stamp_sec = incoming.stamp_sec;
+            sample->stamp_nanosec = incoming.stamp_nanosec;
+            if (!incoming.payload.empty())
+            {
+                auto* buffer = static_cast<uint8_t*>(astra_rcutils_allocate(incoming.payload.size(), &allocator));
+                if (buffer == nullptr)
+                {
+                    *taken = false;
+                    return SetErrorf(ASTRA_RCL_RET_BAD_ALLOC, "take_serialized: out of memory (%zu payload bytes)",
+                                     incoming.payload.size());
+                }
+                std::memcpy(buffer, incoming.payload.data(), incoming.payload.size());
+                sample->payload.buffer = buffer;
+                sample->payload.size = incoming.payload.size();
+                sample->payload.capacity = incoming.payload.size();
             }
             return ASTRA_RCL_RET_OK;
         }

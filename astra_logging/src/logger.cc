@@ -24,22 +24,23 @@
 #include <utility>
 
 #include "astra/logging/detail/state.hpp"
+#include "astra/logging/kind.hpp"
 
 namespace astra::logging
 {
     namespace
     {
 
-        int clamp_severity(Severity severity)
+        int clamp_kind(Kind kind)
         {
-            const int index = static_cast<int>(severity);
-            if (index < static_cast<int>(Severity::Trace))
+            const int index = static_cast<int>(kind);
+            if (index < static_cast<int>(Kind::Trace))
             {
-                return static_cast<int>(Severity::Trace);
+                return static_cast<int>(Kind::Trace);
             }
-            if (index > static_cast<int>(Severity::Fatal))
+            if (index > static_cast<int>(Kind::Fatal))
             {
-                return static_cast<int>(Severity::Fatal);
+                return static_cast<int>(Kind::Fatal);
             }
             return index;
         }
@@ -50,26 +51,23 @@ namespace astra::logging
 
     const char* Logger::name() const { return name_.c_str(); }
 
-    void Logger::set_level(Severity severity)
-    {
-        level_override_.store(clamp_severity(severity), std::memory_order_relaxed);
-    }
+    void Logger::set_level(Kind kind) { level_override_.store(clamp_kind(kind), std::memory_order_relaxed); }
 
-    Severity Logger::level() const
+    Kind Logger::level() const
     {
         const int override_value = level_override_.load(std::memory_order_relaxed);
         if (override_value != kInheritDefaultLevel)
         {
-            return static_cast<Severity>(override_value);
+            return static_cast<Kind>(override_value);
         }
         return detail::effective_default_level();
     }
 
-    bool Logger::should_log(Severity severity) const { return static_cast<int>(severity) >= static_cast<int>(level()); }
+    bool Logger::should_log(Kind kind) const { return static_cast<int>(kind) >= static_cast<int>(level()); }
 
     void Logger::log(const LogRecord& record) const
     {
-        if (!should_log(record.severity))
+        if (!should_log(record.kind))
         {
             return;
         }

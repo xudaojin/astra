@@ -28,7 +28,7 @@
 #include "astra/rcl/subscription.hpp"
 #include "astra/rcl/type_support.hpp"
 
-#include "protobuf_type_support.hpp"
+#include "idl_type_support.hpp"
 #include "rcl_test_support.hpp"
 
 namespace
@@ -51,8 +51,8 @@ namespace
     VehicleState MakeReport(const std::string& vehicle_id)
     {
         VehicleState message;
-        message.set_vehicle_id(vehicle_id);
-        message.set_speed_mps(12.5);
+        message.vehicle_id = vehicle_id;
+        message.speed_mps = 12.5;
         return message;
     }
 
@@ -101,12 +101,12 @@ TEST_F(TakeMismatchTest, ForeignSchemaHashIsRejectedAndNothingIsReturned)
     ASSERT_EQ(ASTRA_RCL_RET_OK, astra_rcl_publish(&publisher_, &outgoing)) << LastError();
 
     VehicleState incoming;
-    incoming.set_vehicle_id("untouched");
+    incoming.vehicle_id = "untouched";
     bool taken = true;
     EXPECT_EQ(ASTRA_RCL_RET_MESSAGE_TYPE_MISMATCH, astra_rcl_take(&subscription_, &incoming, &taken))
         << "take must report the mismatch, not a silent success";
     EXPECT_FALSE(taken) << "a mismatched sample must never be reported as taken";
-    EXPECT_EQ("untouched", incoming.vehicle_id()) << "the deserializer must not run on foreign bytes";
+    EXPECT_EQ("untouched", incoming.vehicle_id) << "the deserializer must not run on foreign bytes";
 
     const std::string error = LastError();
     EXPECT_NE(std::string::npos, error.find("schema")) << error;
@@ -140,7 +140,7 @@ TEST_F(TakeMismatchTest, RightIdentityAfterAMismatchStillArrives)
     bool received = false;
     for (int attempt = 0; attempt < 4 && !received; ++attempt)
     {
-        incoming.Clear();
+        incoming = VehicleState{};
         taken = false;
         const astra_rcl_ret_t status = astra_rcl_take(&subscription_, &incoming, &taken);
         if (status == ASTRA_RCL_RET_MESSAGE_TYPE_MISMATCH)
@@ -152,7 +152,7 @@ TEST_F(TakeMismatchTest, RightIdentityAfterAMismatchStillArrives)
         if (taken)
         {
             received = true;
-            EXPECT_EQ("matching", incoming.vehicle_id());
+            EXPECT_EQ("matching", incoming.vehicle_id);
         }
     }
     EXPECT_TRUE(received) << "a sample of the subscription's own type identity must arrive";
@@ -177,7 +177,7 @@ TEST_F(TakeMismatchTest, DeserializeFailureIsReportedAndNothingIsReturned)
     bool taken = true;
     EXPECT_EQ(ASTRA_RCL_RET_DESERIALIZE_FAILED, astra_rcl_take(&subscription_, &incoming, &taken));
     EXPECT_FALSE(taken);
-    EXPECT_TRUE(incoming.vehicle_id().empty()) << "a failed deserialization must not report a sample";
+    EXPECT_TRUE(incoming.vehicle_id.empty()) << "a failed deserialization must not report a sample";
 }
 
 TEST_F(TakeMismatchTest, SerializeFailureSendsNothing)

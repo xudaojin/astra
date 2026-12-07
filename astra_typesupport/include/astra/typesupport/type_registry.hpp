@@ -32,7 +32,7 @@ namespace astra
     namespace typesupport
     {
 
-        /// Process wide map from type name to TypeSupport.
+        /// Process wide map from type name to TypeSupportHandle.
         ///
         /// Generated code registers itself during static initialization
         /// (docs/design/astra_typesupport.md §3.4), the runtime looks types up by name
@@ -74,7 +74,7 @@ namespace astra
             /// Every registered type name, in lexicographical order.
             std::vector<std::string> type_names() const;
 
-            /// Drop every registration. Registered TypeSupport objects are released
+            /// Drop every registration. Registered TypeSupportHandle objects are released
             /// (unless someone else still holds them), so a cleared type can be
             /// registered again with a different schema hash.
             void clear();

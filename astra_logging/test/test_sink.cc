@@ -31,6 +31,7 @@
 #include "test_util.hpp"
 
 namespace logging = astra::logging;
+using astra_logging_test::expected_process_name;
 using astra_logging_test::make_record;
 using astra_logging_test::TempDirectory;
 
@@ -97,7 +98,7 @@ TEST(SinkTest, ConsoleSinkOnNonTtyHasNoColor)
     ASSERT_NE(nullptr, file);
     logging::ConsoleSink sink(file, true);
     EXPECT_FALSE(sink.color_enabled());
-    sink.write(make_record(logging::Severity::Warn, "hello console"));
+    sink.write(make_record(logging::Kind::Warn, "hello console"));
     sink.flush();
     const std::string content = read_file(file);
     std::fclose(file);
@@ -110,21 +111,24 @@ TEST(SinkTest, ConsoleSinkRendersTheCanonicalLine)
     std::FILE* file = std::tmpfile();
     ASSERT_NE(nullptr, file);
     logging::ConsoleSink sink(file, false);
-    sink.write(make_record(logging::Severity::Error, "hello console"));
+    sink.write(make_record(logging::Kind::Error, "hello console"));
     sink.flush();
     std::string content = read_file(file);
     std::fclose(file);
     ASSERT_FALSE(content.empty());
     EXPECT_EQ('\n', content.back());
     content.pop_back();
-    // 默认格式：[时间] [级别] [logger]: 消息（不含 pid/tid 与 file:line）
-    const std::regex pattern(R"(^\[\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}\.\d{9}\] \[ERROR\] \[unit\]: hello console$)");
-    EXPECT_TRUE(std::regex_match(content, pattern)) << content;
+    // 默认格式：时间戳 [级别] [进程名] 消息（file/function 是可选项，logger 名不占位）
+    ASSERT_GE(content.size(), 23U) << content;
+    EXPECT_TRUE(std::regex_match(content.substr(0, 23),
+                                 std::regex(R"(^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}\.\d{3}$)")))
+        << content;
+    EXPECT_EQ(" [ERROR] [" + expected_process_name() + "] hello console", content.substr(23)) << content;
 }
 
 TEST(SinkTest, FormatterColorizesOnlyTheLevelField)
 {
-    const logging::LogRecord record = make_record(logging::Severity::Warn, "colored");
+    const logging::LogRecord record = make_record(logging::Kind::Warn, "colored");
     const std::string plain = logging::format_record(record, false);
     const std::string colored = logging::format_record(record, true);
     EXPECT_EQ(std::string::npos, plain.find("\033["));
@@ -136,17 +140,29 @@ TEST(SinkTest, FormatterFallsBackOnMissingFields)
 {
     logging::LogRecord record;
     const std::string line = logging::format_record(record, false);
-    EXPECT_NE(std::string::npos, line.find("[INFO]"));
-    EXPECT_NE(std::string::npos, line.find("[]: ")); // 空 logger 名仍然有方括号与冒号
+    // A default-constructed record carries the zero kind (Trace) and an empty message.
+    EXPECT_NE(std::string::npos, line.find("[TRACE]"));
+    EXPECT_EQ(std::string::npos, line.find("[]")); // 进程名不会是空组件，logger 名也不是组件
+    EXPECT_EQ(std::string::npos, line.find("unknown"));
+
+    // 打开两个可选组件后，缺 file/function 的记录渲染成 unknown 而不是空字段。
+    logging::set_file_context_enabled(true);
+    logging::set_function_name_enabled(true);
+    const std::string filled = logging::format_record(record, false);
+    EXPECT_NE(std::string::npos, filled.find(" [unknown:0] [unknown]")) << filled;
+    logging::set_file_context_enabled(false);
+    logging::set_function_name_enabled(false);
 }
 
 TEST(SinkTest, OstreamSinkWritesTheCanonicalLine)
 {
     std::ostringstream stream;
     logging::OstreamSink sink(stream);
-    sink.write(make_record(logging::Severity::Info, "to stream"));
+    sink.write(make_record(logging::Kind::Info, "to stream"));
     sink.flush();
-    EXPECT_NE(std::string::npos, stream.str().find("[INFO] [unit]: to stream"));
+    EXPECT_NE(std::string::npos, stream.str().find(" [INFO] [" + expected_process_name() + "] to stream\n"))
+        << stream.str();
+    EXPECT_EQ(std::string::npos, stream.str().find("[unit]"));
 }
 
 TEST(SinkTest, FileSinkWritesEveryRecord)
@@ -159,7 +175,7 @@ TEST(SinkTest, FileSinkWritesEveryRecord)
     EXPECT_EQ(path, sink.path());
     for (int index = 0; index < 5; ++index)
     {
-        sink.write(make_record(logging::Severity::Info, message_of(index)));
+        sink.write(make_record(logging::Kind::Info, message_of(index)));
     }
     sink.flush();
     EXPECT_EQ(5u, count_newlines(read_path(path)));
@@ -175,7 +191,7 @@ TEST(SinkTest, FileSinkRotatesBySize)
     logging::FileSink sink(path, 250, 32);
     for (int index = 0; index < 20; ++index)
     {
-        sink.write(make_record(logging::Severity::Info, message_of(index)));
+        sink.write(make_record(logging::Kind::Info, message_of(index)));
     }
     sink.flush();
     EXPECT_TRUE(path_exists(path + ".1"));
@@ -202,7 +218,7 @@ TEST(SinkTest, FileSinkRotationFailureKeepsWriting)
     ASSERT_EQ(0, ::chmod(directory.path().c_str(), 0500));
     for (int index = 0; index < 10; ++index)
     {
-        sink.write(make_record(logging::Severity::Info, message_of(index)));
+        sink.write(make_record(logging::Kind::Info, message_of(index)));
     }
     sink.flush();
     ASSERT_EQ(0, ::chmod(directory.path().c_str(), 0700));
@@ -220,7 +236,7 @@ TEST(SinkTest, FileSinkDoesNotRotateWhenMaxBytesIsZero)
     logging::FileSink sink(path, 0, 4);
     for (int index = 0; index < 50; ++index)
     {
-        sink.write(make_record(logging::Severity::Info, message_of(index)));
+        sink.write(make_record(logging::Kind::Info, message_of(index)));
     }
     sink.flush();
     EXPECT_EQ(50u, count_newlines(read_path(path)));
@@ -231,7 +247,7 @@ TEST(SinkTest, FileSinkReportsMissingParentDirectory)
 {
     logging::FileSink sink("/astra_logging_no_such_directory/out.log", 100, 2);
     EXPECT_FALSE(sink.is_open());
-    sink.write(make_record(logging::Severity::Info, "lost"));
+    sink.write(make_record(logging::Kind::Info, "lost"));
     sink.flush();
     EXPECT_EQ(0u, sink.rotation_failures());
 }

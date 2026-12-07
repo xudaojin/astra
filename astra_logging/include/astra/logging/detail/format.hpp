@@ -22,8 +22,8 @@
 
 #include <string>
 
+#include "astra/logging/kind.hpp"
 #include "astra/logging/log_record.hpp"
-#include "astra/logging/severity.hpp"
 
 namespace astra::logging
 {
@@ -31,13 +31,19 @@ namespace astra::logging
     {
 
         /// ANSI SGR sequence used to colour the "[LEVEL]" token, or "" for none.
-        const char* severity_ansi_color(Severity severity);
+        const char* kind_ansi_color(Kind kind);
 
-        /// "YYYY-mm-dd HH:MM:SS.nnnnnnnnn" in local time for @p stamp_ns.
+        /// "YYYY-MM-DD hh:mm:ss.sss" (local time, milliseconds) for @p stamp_ns.
         std::string format_timestamp(int64_t stamp_ns);
 
         /// Basename of @p path; "unknown" for null/empty.
         const char* source_basename(const char* path);
+
+        /// The ProgressName component: the name of this process, resolved once and
+        /// cached for the lifetime of the process. logging::initialize() calls it so the
+        /// value is settled at start-up; a process that never initializes resolves it on
+        /// its first rendered line. Never null, never empty, never destroyed.
+        const char* process_name();
 
     } // namespace detail
 } // namespace astra::logging

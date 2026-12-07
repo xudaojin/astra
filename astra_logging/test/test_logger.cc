@@ -43,43 +43,43 @@ TEST(LoggerTest, GetLoggerReturnsTheSameInstancePerName)
 
 TEST(LoggerTest, InheritsTheDefaultLevel)
 {
-    logging::set_default_level(logging::Severity::Warn);
+    logging::set_default_level(logging::Kind::Warn);
     logging::Logger& logger = logging::get_logger("logger.inherit");
-    EXPECT_EQ(logging::Severity::Warn, logger.level());
-    EXPECT_FALSE(logger.should_log(logging::Severity::Info));
-    EXPECT_TRUE(logger.should_log(logging::Severity::Warn));
+    EXPECT_EQ(logging::Kind::Warn, logger.level());
+    EXPECT_FALSE(logger.should_log(logging::Kind::Info));
+    EXPECT_TRUE(logger.should_log(logging::Kind::Warn));
 
-    logging::set_default_level(logging::Severity::Debug);
-    EXPECT_EQ(logging::Severity::Debug, logger.level());
-    EXPECT_TRUE(logger.should_log(logging::Severity::Debug));
-    logging::set_default_level(logging::Severity::Warn);
+    logging::set_default_level(logging::Kind::Debug);
+    EXPECT_EQ(logging::Kind::Debug, logger.level());
+    EXPECT_TRUE(logger.should_log(logging::Kind::Debug));
+    logging::set_default_level(logging::Kind::Warn);
 }
 
 TEST(LoggerTest, PerLoggerOverrideWinsOverTheDefault)
 {
-    logging::set_default_level(logging::Severity::Error);
+    logging::set_default_level(logging::Kind::Error);
     logging::Logger& overridden = logging::get_logger("logger.override");
     logging::Logger& inheriting = logging::get_logger("logger.no_override");
-    overridden.set_level(logging::Severity::Debug);
+    overridden.set_level(logging::Kind::Debug);
 
-    EXPECT_EQ(logging::Severity::Debug, overridden.level());
-    EXPECT_TRUE(overridden.should_log(logging::Severity::Debug));
-    EXPECT_FALSE(overridden.should_log(logging::Severity::Trace));
+    EXPECT_EQ(logging::Kind::Debug, overridden.level());
+    EXPECT_TRUE(overridden.should_log(logging::Kind::Debug));
+    EXPECT_FALSE(overridden.should_log(logging::Kind::Trace));
 
-    EXPECT_EQ(logging::Severity::Error, inheriting.level());
-    EXPECT_FALSE(inheriting.should_log(logging::Severity::Warn));
-    EXPECT_TRUE(inheriting.should_log(logging::Severity::Fatal));
-    logging::set_default_level(logging::Severity::Warn);
+    EXPECT_EQ(logging::Kind::Error, inheriting.level());
+    EXPECT_FALSE(inheriting.should_log(logging::Kind::Warn));
+    EXPECT_TRUE(inheriting.should_log(logging::Kind::Fatal));
+    logging::set_default_level(logging::Kind::Warn);
 }
 
 TEST(LoggerTest, SetLevelClampsOutOfRangeValues)
 {
     logging::Logger& logger = logging::get_logger("logger.clamp");
-    logger.set_level(static_cast<logging::Severity>(99));
-    EXPECT_EQ(logging::Severity::Fatal, logger.level());
-    logger.set_level(static_cast<logging::Severity>(-5));
-    EXPECT_EQ(logging::Severity::Trace, logger.level());
-    EXPECT_TRUE(logger.should_log(logging::Severity::Trace));
+    logger.set_level(static_cast<logging::Kind>(99));
+    EXPECT_EQ(logging::Kind::Fatal, logger.level());
+    logger.set_level(static_cast<logging::Kind>(-5));
+    EXPECT_EQ(logging::Kind::Trace, logger.level());
+    EXPECT_TRUE(logger.should_log(logging::Kind::Trace));
 }
 
 TEST(LoggerTest, LogAppliesTheFilterAndDispatches)
@@ -87,15 +87,15 @@ TEST(LoggerTest, LogAppliesTheFilterAndDispatches)
     auto capture = std::make_shared<CapturingSink>();
     logging::initialize();
     logging::set_sinks({capture});
-    logging::set_default_level(logging::Severity::Info);
+    logging::set_default_level(logging::Kind::Info);
     logging::Logger& logger = logging::get_logger("logger.log_filter");
-    logger.set_level(logging::Severity::Info);
+    logger.set_level(logging::Kind::Info);
 
     const logging::Statistics before = logging::statistics();
-    logger.log(make_record(logging::Severity::Debug, "suppressed"));
-    logger.log(make_record(logging::Severity::Info, "kept"));
+    logger.log(make_record(logging::Kind::Debug, "suppressed"));
+    logger.log(make_record(logging::Kind::Info, "kept"));
     EXPECT_EQ(1u, capture->count());
     EXPECT_EQ("kept", capture->records().front().message);
     EXPECT_EQ(before.written + 1u, logging::statistics().written);
-    logging::set_default_level(logging::Severity::Warn);
+    logging::set_default_level(logging::Kind::Warn);
 }

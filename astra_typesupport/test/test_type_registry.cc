@@ -38,7 +38,7 @@ namespace
     using astra::typesupport::MessageDeleter;
     using astra::typesupport::register_type_support;
     using astra::typesupport::TypeRegistry;
-    using astra::typesupport::TypeSupport;
+    using astra::typesupport::TypeSupportHandle;
     using astra::typesupport::TypeSupportPtr;
 
     constexpr const char kHashA[] = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
@@ -46,7 +46,7 @@ namespace
     constexpr const char kVehicleState[] = "astra.msg.v1.VehicleState";
 
     /// Carries identity only: the registry never serializes a message.
-    class StubTypeSupport final : public TypeSupport
+    class StubTypeSupport final : public TypeSupportHandle
     {
     public:
         StubTypeSupport(std::string name, std::string hash) : name_(std::move(name)), hash_(std::move(hash)) {}

@@ -31,7 +31,9 @@ extern "C" {
 #endif
 
 /// The stable name rcl loads when no backend is named explicitly.
-#define ASTRA_RCL_DEFAULT_BACKEND_NAME "cyclonedds"
+// Fast DDS is the default middleware (docs/03 D20). Cyclone DDS stays fully
+// supported and selectable by name; nothing else in rcl depends on the choice.
+#define ASTRA_RCL_DEFAULT_BACKEND_NAME "fastrtps"
 
 /// The environment variable that holds the directory of the backend .so files.
 #define ASTRA_RCL_BACKEND_LIBRARY_DIR_ENV "ASTRA_RMW_LIBRARY_DIR"
@@ -44,7 +46,7 @@ extern "C" {
 struct astra_rcl_init_options_t
 {
     /// Backend plugin name, used as the astra::rmw::BackendRegistry key
-    /// ("cyclonedds"). Null or empty means ASTRA_RCL_DEFAULT_BACKEND_NAME.
+    /// ("fastrtps"). Null or empty means ASTRA_RCL_DEFAULT_BACKEND_NAME.
     const char* backend_name;
     /// Explicit plugin library path. When non-null and non-empty it is the ONLY
     /// path tried; when null or empty rcl falls back to

@@ -23,7 +23,7 @@
 #include <string>
 
 #include "astra/logging/logging.hpp"
-#include "astra/logging/severity.hpp"
+#include "astra/logging/kind.hpp"
 #include "astra/logging/sink.hpp"
 #include "test_util.hpp"
 
@@ -36,15 +36,15 @@ TEST(AsyncTest, PreservesOrderAndFlushes)
 {
     auto capture = std::make_shared<CapturingSink>();
     logging::initialize();
-    logging::set_default_level(logging::Severity::Debug);
+    logging::set_default_level(logging::Kind::Debug);
     logging::set_sinks({capture});
     logging::Logger& logger = logging::get_logger("async.order");
-    logger.set_level(logging::Severity::Debug);
+    logger.set_level(logging::Kind::Debug);
     logging::set_async(true, 1024);
 
     for (int index = 0; index < 200; ++index)
     {
-        logger.log(make_record(logging::Severity::Info, "msg " + std::to_string(index)));
+        logger.log(make_record(logging::Kind::Info, "msg " + std::to_string(index)));
     }
     logging::flush();
     const std::vector<logging::LogRecord> records = capture->records();
@@ -55,26 +55,26 @@ TEST(AsyncTest, PreservesOrderAndFlushes)
     }
     EXPECT_EQ(1, capture->flushes());
     logging::set_async(false);
-    logging::set_default_level(logging::Severity::Warn);
+    logging::set_default_level(logging::Kind::Warn);
 }
 
 TEST(AsyncTest, FullQueueDropsBelowWarnAndCountsIt)
 {
     auto blocking = std::make_shared<BlockingTraceSink>();
     logging::initialize();
-    logging::set_default_level(logging::Severity::Trace);
+    logging::set_default_level(logging::Kind::Trace);
     logging::set_sinks({blocking});
     logging::Logger& logger = logging::get_logger("async.full_queue");
-    logger.set_level(logging::Severity::Trace);
+    logger.set_level(logging::Kind::Trace);
     logging::set_async(true, 2);
 
     const logging::Statistics before = logging::statistics();
-    logger.log(make_record(logging::Severity::Trace, "blocking"));
+    logger.log(make_record(logging::Kind::Trace, "blocking"));
     ASSERT_TRUE(blocking->wait_until_blocked());
 
     for (int index = 0; index < 100; ++index)
     {
-        logger.log(make_record(logging::Severity::Trace, "dropped " + std::to_string(index)));
+        logger.log(make_record(logging::Kind::Trace, "dropped " + std::to_string(index)));
     }
     const logging::Statistics during = logging::statistics();
     EXPECT_EQ(before.written, during.written);
@@ -88,27 +88,27 @@ TEST(AsyncTest, FullQueueDropsBelowWarnAndCountsIt)
     EXPECT_EQ(3u, blocking->blocked_trace_count());
 
     logging::set_async(false);
-    logging::set_default_level(logging::Severity::Warn);
+    logging::set_default_level(logging::Kind::Warn);
 }
 
 TEST(AsyncTest, WarnAndAboveNeverDropAndFallBackToSynchronousWrite)
 {
     auto blocking = std::make_shared<BlockingTraceSink>();
     logging::initialize();
-    logging::set_default_level(logging::Severity::Trace);
+    logging::set_default_level(logging::Kind::Trace);
     logging::set_sinks({blocking});
     logging::Logger& logger = logging::get_logger("async.warn_fallback");
-    logger.set_level(logging::Severity::Trace);
+    logger.set_level(logging::Kind::Trace);
     logging::set_async(true, 1);
 
     const logging::Statistics before = logging::statistics();
-    logger.log(make_record(logging::Severity::Trace, "blocking"));
+    logger.log(make_record(logging::Kind::Trace, "blocking"));
     ASSERT_TRUE(blocking->wait_until_blocked());
-    logger.log(make_record(logging::Severity::Trace, "queued"));
+    logger.log(make_record(logging::Kind::Trace, "queued"));
 
     for (int index = 0; index < 50; ++index)
     {
-        logger.log(make_record(logging::Severity::Warn, "warn " + std::to_string(index)));
+        logger.log(make_record(logging::Kind::Warn, "warn " + std::to_string(index)));
     }
     const std::vector<std::string> warnings = blocking->warn_messages();
     EXPECT_EQ(50u, warnings.size());
@@ -123,46 +123,46 @@ TEST(AsyncTest, WarnAndAboveNeverDropAndFallBackToSynchronousWrite)
     EXPECT_EQ(after.written - before.written + after.dropped - before.dropped, 52u);
 
     logging::set_async(false);
-    logging::set_default_level(logging::Severity::Warn);
+    logging::set_default_level(logging::Kind::Warn);
 }
 
 TEST(AsyncTest, DisablingAsyncReturnsToSynchronousDispatch)
 {
     auto capture = std::make_shared<CapturingSink>();
     logging::initialize();
-    logging::set_default_level(logging::Severity::Info);
+    logging::set_default_level(logging::Kind::Info);
     logging::set_sinks({capture});
     logging::Logger& logger = logging::get_logger("async.toggle");
-    logger.set_level(logging::Severity::Info);
+    logger.set_level(logging::Kind::Info);
 
     logging::set_async(true, 64);
-    logger.log(make_record(logging::Severity::Info, "async"));
+    logger.log(make_record(logging::Kind::Info, "async"));
     logging::set_async(false);
     EXPECT_EQ(1u, capture->count());
 
-    logger.log(make_record(logging::Severity::Info, "sync"));
+    logger.log(make_record(logging::Kind::Info, "sync"));
     EXPECT_EQ(2u, capture->count());
     EXPECT_EQ("sync", capture->records()[1].message);
-    logging::set_default_level(logging::Severity::Warn);
+    logging::set_default_level(logging::Kind::Warn);
 }
 
 TEST(AsyncTest, SetAsyncTwiceRebuildsTheQueue)
 {
     auto capture = std::make_shared<CapturingSink>();
     logging::initialize();
-    logging::set_default_level(logging::Severity::Info);
+    logging::set_default_level(logging::Kind::Info);
     logging::set_sinks({capture});
     logging::Logger& logger = logging::get_logger("async.rebuild");
-    logger.set_level(logging::Severity::Info);
+    logger.set_level(logging::Kind::Info);
 
     logging::set_async(true, 8);
-    logger.log(make_record(logging::Severity::Info, "before rebuild"));
+    logger.log(make_record(logging::Kind::Info, "before rebuild"));
     logging::set_async(true, 4);
-    logger.log(make_record(logging::Severity::Info, "after rebuild"));
+    logger.log(make_record(logging::Kind::Info, "after rebuild"));
     logging::flush();
     ASSERT_EQ(2u, capture->count());
     EXPECT_EQ("before rebuild", capture->records()[0].message);
     EXPECT_EQ("after rebuild", capture->records()[1].message);
     logging::set_async(false);
-    logging::set_default_level(logging::Severity::Warn);
+    logging::set_default_level(logging::Kind::Warn);
 }

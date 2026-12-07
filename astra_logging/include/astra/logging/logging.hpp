@@ -26,16 +26,21 @@
 #include <string>
 #include <vector>
 
+#include "astra/logging/kind.hpp"
 #include "astra/logging/logger.hpp"
-#include "astra/logging/severity.hpp"
 #include "astra/logging/sink.hpp"
 
 namespace astra::logging
 {
 
     /// Enable logging and (re)arm the default configuration: the default level is
-    /// Info (unless set_default_level was called) and, when no sink was ever
-    /// registered, records go to a ConsoleSink on stderr.
+    /// Kind::Trace (the zero value) unless set_default_level was called, and, when
+    /// no sink was ever registered, records go to a ConsoleSink on stderr.
+    ///
+    /// The default level is Trace on purpose: a freshly initialized process shows
+    /// every kind, and an application that wants a quieter default calls
+    /// set_default_level() once. initialize() never discards a level or a sink list
+    /// the application already configured.
     ///
     /// Idempotent and callable again after shutdown(); it never discards a sink
     /// list or a per-logger level that the application already configured. Call it
@@ -44,7 +49,7 @@ namespace astra::logging
     /// dependency exists).
     ///
     /// Logging before initialize() is supported: records take the same default
-    /// path (console + Info) instead of crashing.
+    /// path (console + Trace) instead of crashing.
     void initialize();
 
     /// Disable logging: stop and join the backend thread (draining its queue),
@@ -53,11 +58,12 @@ namespace astra::logging
     /// it returns, further log calls are dropped instead of touching freed state.
     void shutdown();
 
-    /// Set the level inherited by loggers that have no override. Default Info.
-    void set_default_level(Severity severity);
+    /// Set the level inherited by loggers that have no override. Default Trace.
+    /// After an explicit call, a later initialize() keeps this value.
+    void set_default_level(Kind kind);
 
-    /// The current default level (Info before any set_default_level call).
-    Severity default_level();
+    /// The current default level (Trace before any set_default_level call).
+    Kind default_level();
 
     /// Return the process-wide logger called @p name, creating it on first use.
     /// Repeated calls with the same name return the same instance; the registry is
@@ -79,8 +85,8 @@ namespace astra::logging
         /// Records that reached the sinks (including the synchronous fallback path of
         /// an asynchronous logger).
         uint64_t written = 0;
-        /// Records discarded because the asynchronous queue was full and the severity
-        /// was below Warn (the guaranteed-delivery threshold).
+        /// Records discarded because the asynchronous queue was full and the kind was
+        /// below Warn (the guaranteed-delivery threshold).
         uint64_t dropped = 0;
     };
 

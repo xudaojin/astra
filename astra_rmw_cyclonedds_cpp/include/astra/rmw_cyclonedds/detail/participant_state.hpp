@@ -21,6 +21,7 @@
 #define ASTRA_RMW_CYCLONEDDS_SRC_PARTICIPANT_STATE_HPP_
 
 #include <map>
+#include <memory>
 #include <mutex>
 #include <set>
 #include <string>
@@ -29,6 +30,7 @@
 
 #include "astra/rmw/log_sink.hpp"
 #include "astra/rmw/types.hpp"
+#include "astra/rmw_cyclonedds/detail/graph_query.hpp"
 
 namespace astra
 {
@@ -71,12 +73,30 @@ namespace astra
                 /// The sink installed at Init(); immutable, so it may be read without the lock.
                 const LogSink log_sink;
 
-                /// Discovery view: user topic -> business identity (docs/02-wire-protocol.md §7).
-                std::map<std::string, TopicNameAndType> topics;
+                /// One DDS topic entity of this participant, together with the DDS type it was
+                /// created with.
+                ///
+                /// The descriptor is what separates a typed topic (a real DDS type, created
+                /// with dds_create_topic() and the descriptor) from an envelope topic (the one
+                /// WireMessage type): a name is created once, and asking for it with another
+                /// type is a conflict rather than a second topic entity (docs/03-decisions.md
+                /// D18 forbids mixing the two on one topic).
+                struct DdsTopic
+                {
+                    dds_entity_t entity{DDS_ENTITY_NIL};
+                    /// nullptr for the envelope type.
+                    const dds_topic_descriptor_t* descriptor{nullptr};
+                };
 
                 /// One DDS topic entity per encoded topic name; owned (and deleted) by the
                 /// participant, never by an individual writer or reader.
-                std::map<std::string, dds_entity_t> dds_topics;
+                std::map<std::string, DdsTopic> dds_topics;
+
+                /// The DDS graph query of this participant: four builtin readers plus their
+                /// short lived snapshot. Created lazily by the first graph query, released
+                /// before the DDS participant is deleted (docs/design/astra_rmw_cyclonedds_cpp.md
+                /// §4.2).
+                std::unique_ptr<GraphQuery> graph;
 
                 /// "<topic>|<reason>" keys already reported, so a broken peer cannot flood the
                 /// log (docs/02-wire-protocol.md §3).
@@ -90,7 +110,7 @@ namespace astra
                 bool IsAliveLocked() const { return alive; }
 
                 /// Emit @p message through the sink. Must be called without holding @c mutex.
-                void Log(int severity, const std::string& message) const;
+                void Log(int level, const std::string& message) const;
             };
 
         } // namespace cyclonedds

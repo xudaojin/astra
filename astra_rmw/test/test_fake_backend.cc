@@ -64,7 +64,7 @@ namespace
         std::vector<int> severities;
     };
 
-    void CaptureSink(void* user_data, int severity, const char* message)
+    void CaptureSink(void* user_data, int level, const char* message)
     {
         auto* capture = static_cast<SinkCapture*>(user_data);
         if (capture == nullptr)
@@ -72,7 +72,7 @@ namespace
             return;
         }
         capture->messages.emplace_back(message == nullptr ? "" : message);
-        capture->severities.push_back(severity);
+        capture->severities.push_back(level);
     }
 
     std::unique_ptr<Backend> MakeInitializedBackend(const LogSink& sink)
@@ -123,7 +123,7 @@ namespace
         const SerializedMessage foreign = MakeSample(1, kForeignSchemaHash);
         ASSERT_TRUE(publisher->Publish(foreign));
         ASSERT_EQ(1u, capture.messages.size()) << "a dropped sample must be reported once";
-        EXPECT_EQ(2, capture.severities.at(0)) << "documented severity scale: 2 is a warning";
+        EXPECT_EQ(2, capture.severities.at(0)) << "documented level scale: 2 is a warning";
         EXPECT_NE(std::string::npos, capture.messages.at(0).find("schema_hash"));
 
         // Once per topic, never a flood.

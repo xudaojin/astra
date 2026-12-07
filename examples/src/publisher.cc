@@ -24,7 +24,8 @@
 //
 // 与 ROS 2 教程的 MinimalPublisher 一一对应，只是名字前缀不同：
 //   rclcpp::Node        -> astra::Node            rclcpp::init/spin -> astra::init/spin
-//   RCLCPP_INFO         -> ASTRA_INFO          create_publisher<T>(topic, 10) 同名同参
+//   RCLCPP_INFO(logger, "...") -> ALOGI << "..."（六档流式宏，写默认 logger；行里是进程名）
+//   create_publisher<T>(topic, 10) 同名同参
 
 #include <astra/rclcpp/rclcpp.hpp>
 
@@ -36,7 +37,9 @@
 #include <memory>
 #include <string>
 
-#include "std_string.pb.h"
+// IDL 生成的类型头：一个类型一个头，文件名是全限定名的 :: 换成 _ 后的结果。
+#include "astra_demo_strings_StringData.hpp"
+#include "astra/logging/logging.hpp"
 
 namespace
 {
@@ -61,20 +64,21 @@ public:
     explicit PublisherNode(std::size_t limit = 0) : Node("publisher_node"), count_(0), limit_(limit)
     {
         // 队列长度 10
-        publisher_ = this->create_publisher<astra::demo::strings::String>("chatter", 10);
+        publisher_ = this->create_publisher<astra::demo::strings::StringData>("chatter", 10);
 
         // 每 100 ms 发布一次（10 Hz）
         timer_ = this->create_wall_timer(std::chrono::milliseconds(100), std::bind(&PublisherNode::TimerCallback, this));
 
-        ASTRA_INFO(this->get_logger(), "Publisher node started");
+        ALOGI << "Publisher node started";
     }
 
 private:
     void TimerCallback()
     {
-        auto message = astra::demo::strings::String();
-        message.set_data("Hello, ASTRA! message #" + std::to_string(count_++));
-        ASTRA_INFO(this->get_logger(), "Publishing: '%s'", message.data().c_str());
+        // IDL 生成的类型是公开成员结构体（docs/08 §3）：直接赋值，没有 set_data()。
+        auto message = astra::demo::strings::StringData();
+        message.data = "Hello, ASTRA! message #" + std::to_string(count_++);
+        ALOGI << "Publishing: '" << message.data << "'";
         publisher_->publish(message);
 
         if (limit_ > 0 && count_ >= limit_)
@@ -85,7 +89,7 @@ private:
         }
     }
 
-    astra::Publisher<astra::demo::strings::String>::SharedPtr publisher_;
+    astra::Publisher<astra::demo::strings::StringData>::SharedPtr publisher_;
     astra::Timer::SharedPtr timer_;
     std::size_t count_;
     std::size_t limit_;

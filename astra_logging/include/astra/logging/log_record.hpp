@@ -23,7 +23,7 @@
 #include <cstdint>
 #include <string>
 
-#include "astra/logging/severity.hpp"
+#include "astra/logging/kind.hpp"
 
 namespace astra::logging
 {
@@ -34,18 +34,21 @@ namespace astra::logging
     /// - @c stamp_ns is CLOCK_REALTIME in nanoseconds, filled from
     ///   astra_rcutils_system_time_now(); 0 means "no timestamp available".
     /// - @c logger_name points at the name owned by the Logger that produced the
-    ///   record, and @c file at a string literal; both stay valid for the lifetime
-    ///   of the process (loggers are never destroyed). Only @c message is owned by
-    ///   the record itself.
+    ///   record, and @c file / @c function at a string literal; all three stay valid
+    ///   for the lifetime of the process (loggers are never destroyed). Only
+    ///   @c message is owned by the record itself.
     /// - @c thread_id / @c process_id come from astra_rcutils_get_tid() and
     ///   astra_rcutils_get_pid().
-    /// - @c file is a full path or a basename; ConsoleSink renders its basename.
+    /// - @c file is a full path or a basename; the formatter renders its basename.
+    /// - @c kind defaults to the zero value (Kind::Trace), which is also the default
+    ///   filter level of a process; every producer sets it explicitly.
     struct LogRecord
     {
         int64_t stamp_ns = 0;
-        Severity severity = Severity::Info;
+        Kind kind = Kind::Trace;
         const char* logger_name = "";
         const char* file = "";
+        const char* function = "";
         int line = 0;
         int32_t thread_id = 0;
         int32_t process_id = 0;

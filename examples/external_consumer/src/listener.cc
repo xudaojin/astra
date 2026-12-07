@@ -23,7 +23,7 @@
 #include <cstdio>
 #include <memory>
 
-#include "sensor.pb.h"
+#include "astra_demo_v1_SensorSample.hpp"
 
 int main(int argc, char** argv)
 {
@@ -41,7 +41,7 @@ int main(int argc, char** argv)
         [&received, &last_value](std::shared_ptr<const astra::demo::v1::SensorSample> message)
         {
             ++received;
-            last_value = message->value();
+            last_value = message->value;
         });
 
     std::printf("listener: ready\n");

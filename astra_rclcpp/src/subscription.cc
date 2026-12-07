@@ -115,7 +115,7 @@ namespace astra
             if (!type_support_)
             {
                 throw RCLError(ASTRA_RCL_RET_INVALID_ARGUMENT,
-                               "create_subscription '" + topic + "': the message type has no TypeSupport");
+                               "create_subscription '" + topic + "': the message type has no TypeSupportHandle");
             }
             // A subscription is exactly one of the two kinds (§3.4, §5.5):
             //

@@ -23,7 +23,7 @@ auto other = astra::rclcpp::Node::make_shared("vehicle_node");
 ```cpp
 #include <astra/rclcpp/rclcpp.hpp>
 #include <memory>
-#include "vehicle_state.pb.h"
+#include "astra_msg_VehicleState.hpp"
 
 class VehicleNode : public astra::Node
 {
@@ -36,7 +36,7 @@ public:
     void PublishOnce()
     {
         astra::msg::VehicleState message;
-        message.set_speed(30.0);
+        message.speed = 30.0;
         publisher_->publish(message);
     }
 
@@ -56,8 +56,8 @@ int main(int argc, char** argv)
 
 完整版（带订阅与事件循环）见 §4：那段与 `examples/readme_example.cc` **逐字一致**，由
 CTest 用例 `examples.readme_snippet` 编译并运行，所以文档里的示例不会随实现漂移。
-消息 `astra::msg::VehicleState` 来自 examples/proto/vehicle_state.proto
-（`package astra.msg;` → C++ namespace `astra::msg`）。
+消息 `astra::msg::VehicleState` 来自 examples/idl/vehicle_state.idl（`module astra { module msg {` → C++
+namespace `astra::msg`），生成头是 `astra_msg_VehicleState.hpp`（全限定名的 `::` 换成 `_`）。
 
 ## 3. 头文件
 
@@ -72,7 +72,7 @@ CTest 用例 `examples.readme_snippet` 编译并运行，所以文档里的示�
 | `executor.hpp`              | Executor、SingleThreadedExecutor、MultiThreadedExecutor、spin/spin_once |
 | `callback_group.hpp`        | CallbackGroup（MutuallyExclusive / Reentrant）                         |
 | `qos.hpp`                   | QoS（六维）与进程内 QoS 相容判定                                                 |
-| `type_support.hpp`          | type_support_of<T>()（ADL 钩子 + TypeRegistry 回退）                       |
+| `type_support.hpp`          | type_support_of<T>()（ADL 钩子 + IDL ops 表；S6 起 IDL 是唯一来源）            |
 | `logging.hpp`              | ASTRA_{TRACE,DEBUG,INFO,WARN,ERROR,FATAL}(logger, fmt, ...)       |
 | `exceptions.hpp`            | RCLError（唯一异常类型，带 astra_rcl 返回码）                                     |
 | `intra_process_manager.hpp` | 直投管理器（诊断与测试可见）                                                       |
@@ -89,7 +89,7 @@ CTest 用例 `examples.readme_snippet` 编译并运行，所以文档里的示�
 #include <functional>
 #include <memory>
 
-#include "vehicle_state.pb.h"
+#include "astra_msg_VehicleState.hpp"
 
 class VehicleNode : public astra::Node
 {
@@ -104,8 +104,9 @@ public:
     /// publish(const T&) 在需要直投时复制一次；要零拷贝就传 shared_ptr（见 README §5）。
     void PublishOnce(double speed)
     {
+        // IDL 生成的类型是公开成员结构体（docs/08 §3）：赋值即设置字段。
         astra::msg::VehicleState message;
-        message.set_speed(speed);
+        message.speed = speed;
         publisher_->publish(message);
     }
 
@@ -113,7 +114,7 @@ private:
     void OnState(std::shared_ptr<const astra::msg::VehicleState> message)
     {
         // 进程内直投时这就是发布者的那个对象（只读、共享）；走通路时是反序列化出来的副本。
-        ASTRA_INFO(this->get_logger(), "speed=%.1f", message->speed());
+        ALOGI << "speed=" << message->speed;
     }
 
     astra::Publisher<astra::msg::VehicleState>::SharedPtr publisher_;
@@ -197,31 +198,34 @@ cd build-rclcpp && ctest --output-on-failure
 | `class X : public rclcpp::Node`            | `class X : public astra::Node`                                 | 构造函数 public，析构是 virtual                                     |
 | `Node("name")`                             | `Node("name")`                                                 | 命名空间与 context 是可选后两个参数                                     |
 | `this->get_logger()`                       | `this->get_logger()`                                           | 名字 = 节点名（见下）                                                |
-| `RCLCPP_INFO(logger, fmt, ...)`            | `ASTRA_INFO(logger, fmt, ...)`                              | 另有 TRACE/DEBUG/WARN/ERROR/FATAL 同族               |
-| 无 logger 的流式写法（`RCLCPP_INFO` 的常见简写）      | `ALOGI << "x"`                                           | astra_logging 的流式族，走默认 logger "astra"                      |
+| `RCLCPP_INFO(logger, fmt, ...)`            | `ALOGI << ...`（六档之一）                                       | 只有这一套接口；Kind 六档见下。日志一律写默认 logger，行里带进程名                    |
+| `logger.set_level(...)`                    | `this->get_logger().set_level(...)`                            | logger 是程序化句柄（过滤/级别/API），不进日志行                                  |
 | `create_publisher<T>("topic", 10)`         | `create_publisher<T>("topic", 10)`                             | 同名同参；depth 版本内部转成 `QoS(10)`                              |
 | `create_subscription<T>("t", 10, cb)`      | `create_subscription<T>("t", 10, cb)`                          | 回调收 `std::shared_ptr<const T>` 或 `const T&`                  |
 | `create_wall_timer(500ms, cb)`             | `create_wall_timer(std::chrono::milliseconds(500), cb)`        | 周期是 `std::chrono::nanoseconds`                              |
-| `std_msgs::msg::String::ConstSharedPtr`    | `std::shared_ptr<const astra::demo::strings::String>`          | 消息类型由自己的 .proto 生成，没有 `::ConstSharedPtr` 别名             |
-| `message.data = "..."`                     | `message.set_data("...")`                                      | 消息是 protobuf 类：setter/getter 取代公开字段                      |
+| `std_msgs::msg::String::ConstSharedPtr`    | `std::shared_ptr<const astra::demo::strings::StringData>`      | 消息类型由自己的 .idl 生成；`String` 撞 IDL 关键字因此叫 `StringData`，且没有 `::ConstSharedPtr` 别名 |
+| `message.data = "..."`                     | `message.data = "..."`                                         | IDL 类型是公开成员结构体（docs/08 §3）：没有 setter/getter                  |
 
 三处不机械等价的地方：
 
-1. **日志级别默认值**：astra_logging 的默认级别是 **INFO**（与 ROS 2 一致），`ASTRA_INFO` 开箱即有输出；
-   要更详细的日志用 `astra::logging::set_default_level(astra::logging::Severity::Debug)`（全局）或
-   `node->get_logger().set_level(...)`（单个 logger）。示例因此不需要任何日志初始化代码。
+1. **日志级别默认值**：astra_logging 的默认级别是 **Trace（0）**，六档日志开箱全部输出，示例因此不需要任何
+   日志初始化代码。想安静下来用 `astra::logging::set_default_level(astra::logging::Kind::Info)`（全局）或
+   `node->get_logger().set_level(...)`（单个 logger）。
 2. **不提供 `RCLCPP_*` 同名宏**。这是刻意的：ROS 2 的 `rclcpp/logging.hpp` 已经定义了 `RCLCPP_INFO` 等宏，
    若 Astra 也定义同名宏，则一个同时 include 两者的翻译单元里后者会静默改写前者的调用点（宏没有重载、
    没有命名空间），报错位置还指在用户代码上。同名宏还会让「这段代码到底走 rclcpp 还是 astra」变成
    include 顺序的函数，这正是迁移期最危险的一类问题。所以 Astra 用 `ASTRA_*` 前缀，冲突是编译期
    的（`#define` 重复时才报错），而不会静默换实现。
-3. **两族日志宏的分工**。`ALOG*` 是 astra_logging 的**流式**宏（默认 logger）：`ALOGI << "ddd";`；
-   `ASTRA_*(logger, fmt, ...)` 是客户端层的 **printf** 宏（显式 logger）：
-   `ASTRA_INFO(node->get_logger(), "%s", text);`。名字不同，因此同一个翻译单元里两族都能用。
+3. **只有一套日志宏，且只有六个**。`ALOGT/ALOGD/ALOGI/ALOGW/ALOGE/ALOGF` 是 astra_logging 的
+   **流式**宏，全部写默认 logger（`astra`）；具名 logger 是程序化接口
+   （`get_logger(name)` / `LogStream`），不是宏。客户端层不再提供第二套 printf 宏
+   （旧的 printf 风格 `ASTRA_\*` 一族已整体删除，见 docs/03-decisions.md D17 修订）；`<astra/rclcpp/rclcpp.hpp>`
+   会把 `<astra/logging/alog.hpp>` 一并带进来，所以一个翻译单元只需要一个 include。
 
-一个 `ASTRA_INFO` 记录里有什么：severity、`__FILE__`/`__LINE__`、线程 id、进程 id、时间戳，以及格式化后的
-消息。格式化走 `vsnprintf`，缓冲固定 1024 字节，超长参数被**安全截断**（不会溢出、不会截在半个字符上）。
-参数规则与 printf 一致：`std::string` 传 `value.c_str()`，`std::size_t` 用 `%zu`。
+一个日志记录里有什么：kind、`__FILE__`/`__LINE__`、函数名、线程 id、进程 id、时间戳，以及流式拼出的消息。
+默认行打印时间戳、Level、进程名与消息（`2026-12-07 12:34:56.789 [INFO] [astra_example_readme] speed=30`）；
+进程名可用 `set_progress_name_enabled(false)` 关掉，文件:行号与函数名是
+`set_file_context_enabled` / `set_function_name_enabled` 两个开关。
 
 ## 8. 线程模型（一句话版）
 

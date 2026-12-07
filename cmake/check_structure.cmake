@@ -15,6 +15,8 @@ set(_astra_offenders "")
 foreach (_astra_dir IN LISTS _astra_module_dirs)
     if (IS_DIRECTORY "${_astra_dir}/src")
         file(GLOB_RECURSE _astra_headers "${_astra_dir}/src/*.hpp" "${_astra_dir}/src/*.h")
+        # Vendored third-party trees keep their upstream layout.
+        list(FILTER _astra_headers EXCLUDE REGEX "/third_party/")
         list(APPEND _astra_offenders ${_astra_headers})
     endif ()
 endforeach ()

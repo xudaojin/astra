@@ -205,8 +205,12 @@ namespace
         EXPECT_FALSE(result);
         EXPECT_EQ(ErrorCode::kProtocolVersionMismatch, result.code) << result.code_name();
         EXPECT_TRUE(MessageContains(result, kAbiMismatchPluginPath)) << result.message;
-        EXPECT_TRUE(MessageContains(result, "backend ABI version 2")) << result.message;
-        EXPECT_TRUE(MessageContains(result, "requires 1")) << result.message;
+        // Both numbers come from the constant, so the case survives an ABI bump (§3.7): the plugin
+        // fixture reports one version ahead of this library.
+        EXPECT_TRUE(MessageContains(result, "backend ABI version " + std::to_string(astra::rmw::kBackendAbiVersion + 1)))
+            << result.message;
+        EXPECT_TRUE(MessageContains(result, "requires " + std::to_string(astra::rmw::kBackendAbiVersion)))
+            << result.message;
         EXPECT_TRUE(registry.Names().empty());
     }
 

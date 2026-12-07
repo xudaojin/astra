@@ -35,7 +35,6 @@
 #include <gtest/gtest.h>
 
 #include "astra/rclcpp/rclcpp.hpp"
-#include "astra/typesupport/protobuf_type_support.hpp"
 
 namespace astra_rclcpp_test
 {
@@ -50,7 +49,8 @@ namespace astra_rclcpp_test
     {
         astra::rclcpp::ContextOptions options;
         options.backend_name = ASTRA_RCL_DEFAULT_BACKEND_NAME;
-        options.backend_library_path = kCycloneBackendPath;
+        // No explicit library path: the loader resolves the backend by name.
+        // Pinning the Cyclone plugin here would fight the default (docs/03 D20).
         options.domain_id = domain;
         return options;
     }
@@ -169,13 +169,13 @@ namespace astra_rclcpp_test
         return options;
     }
 
-    /// A TypeSupport decorator that counts the byte conversions this layer performs.
+    /// A TypeSupportHandle decorator that counts the byte conversions this layer performs.
     ///
     /// This is the evidence of docs/design/astra_rclcpp.md §7.2: a sample delivered
     /// in-process must never reach serialize(), and a sample delivered over the
-    /// transport must. It forwards everything to the real TypeSupport, so the bytes
+    /// transport must. It forwards everything to the real TypeSupportHandle, so the bytes
     /// on the wire stay identical.
-    class CountingTypeSupport final : public astra::typesupport::TypeSupport
+    class CountingTypeSupport final : public astra::typesupport::TypeSupportHandle
     {
     public:
         explicit CountingTypeSupport(astra::typesupport::TypeSupportPtr inner) : inner_(std::move(inner)) {}
@@ -209,7 +209,7 @@ namespace astra_rclcpp_test
         mutable std::atomic<int> deserialize_calls_{0};
     };
 
-    /// A counting wrapper around the TypeSupport of @p T.
+    /// A counting wrapper around the TypeSupportHandle of @p T.
     template <typename T>
     std::shared_ptr<CountingTypeSupport> MakeCountingTypeSupport()
     {

@@ -66,7 +66,8 @@ ctest --test-dir build-rcl2 --output-on-failure -R '^astra_rcl\.'
 ```
 
 关键 API（完整契约见设计文档 §3）：`astra_rcl_init_context` / `astra_rcl_node_init` /
-`astra_rcl_publisher_init` / `astra_rcl_publish` / `astra_rcl_publisher_get_matched_subscriptions` /
+`astra_rcl_publisher_init` / `astra_rcl_publish` / `astra_rcl_publish_serialized` /
+`astra_rcl_publisher_get_matched_subscriptions` /
 `astra_rcl_subscription_init` /
 `astra_rcl_take` / `astra_rcl_wait_set_init(ws, ctx, max_subs, max_guards)` /
 `astra_rcl_wait_set_add_subscription` / `astra_rcl_wait_set_add_guard_condition` /

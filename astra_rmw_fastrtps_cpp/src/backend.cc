@@ -32,6 +32,9 @@
 #include <fastdds/dds/domain/DomainParticipant.hpp>
 #include <fastdds/dds/domain/DomainParticipantFactory.hpp>
 #include <fastdds/dds/domain/qos/DomainParticipantQos.hpp>
+#include <fastdds/rtps/common/InstanceHandle.h>
+#include <fastrtps/attributes/LibrarySettingsAttributes.h>
+#include <fastrtps/xmlparser/XMLProfileManager.h>
 
 #include "astra/rmw/backend.hpp"
 #include "astra/rmw/log_sink.hpp"
@@ -39,6 +42,7 @@
 #include "astra/rmw/types.hpp"
 #include "astra/rmw_fastrtps/backend.hpp"
 #include "astra/rmw_fastrtps/detail/dds_error.hpp"
+#include "astra/rmw_fastrtps/detail/graph_cache.hpp"
 #include "astra/rmw_fastrtps/detail/participant.hpp"
 #include "astra/rmw_fastrtps/detail/participant_state.hpp"
 
@@ -87,6 +91,42 @@ namespace astra
                 return Result::Ok();
             }
 
+            Result FastddsBackend::PrepareLibrarySettings()
+            {
+                // Fast DDS delivers to a reader of the *same process* through its own
+                // intra-process shortcut (INTRAPROCESS_FULL, the library default outside
+                // HAVE_STRICT_REALTIME builds): the writer then copies the sample into the
+                // reader object instead of writing it to the transport
+                // (RTPSDomainImpl::should_intraprocess_between(), StatefulWriter::
+                // deliver_sample_to_intraprocesses()). That path is what the backend must
+                // not have, for three reasons:
+                //
+                //   * it is a second delivery path nothing in this module configures or
+                //     observes, and it breaks between participants of one process (a writer
+                //     reports a match while the peer reader matches nothing and receives
+                //     nothing), which is exactly the case a cross-context publish hits
+                //     (docs/design §8.7);
+                //   * intra-process delivery belongs above this module: an intra-process
+                //     subscription has no DDS reader at all and a matched DDS subscriber
+                //     never costs a peer its data (docs/design/astra_rclcpp.md §3.4, §5.5);
+                //   * Publisher::MatchedSubscriptions() and Subscription::MatchedPublishers()
+                //     must report the peers the *transport* would reach, so that a count of
+                //     zero means "nothing on the wire" (docs/design §3.3.3 #13).
+                //
+                // The setting is process wide and read when a participant matches an
+                // endpoint, so it is applied once per Init(), before any participant exists.
+                using eprosima::fastrtps::LibrarySettingsAttributes;
+                using eprosima::fastrtps::xmlparser::XMLProfileManager;
+                LibrarySettingsAttributes settings = XMLProfileManager::library_settings();
+                if (settings.intraprocess_delivery == eprosima::fastrtps::INTRAPROCESS_OFF)
+                {
+                    return Result::Ok();
+                }
+                settings.intraprocess_delivery = eprosima::fastrtps::INTRAPROCESS_OFF;
+                XMLProfileManager::library_settings(settings);
+                return Result::Ok();
+            }
+
             Result FastddsBackend::Init(const BackendOptions& options)
             {
                 eprosima::fastdds::dds::DomainId_t domain_id = 0;
@@ -101,6 +141,11 @@ namespace astra
                 {
                     // Idempotent by contract: a second Init() changes nothing (backend.hpp).
                     return Result::Ok();
+                }
+                const Result prepared = PrepareLibrarySettings();
+                if (!prepared)
+                {
+                    return prepared;
                 }
                 log_sink_ = options.log_sink;
                 domain_ = options.domain;
@@ -136,6 +181,7 @@ namespace astra
                 Result first_error = Result::Ok();
                 for (const auto& state : victims)
                 {
+                    RetireGraphCache(state->graph);
                     std::lock_guard<std::mutex> lock(state->mutex);
                     if (!state->alive)
                     {
@@ -146,6 +192,8 @@ namespace astra
                     {
                         continue;
                     }
+                    DetachGraphListener(state->participant);
+                    AnnounceParticipantGone(state->participant);
                     const DdsReturnCode deleted =
                         eprosima::fastdds::dds::DomainParticipantFactory::get_instance()->delete_participant(
                             state->participant);
@@ -190,16 +238,25 @@ namespace astra
                 participant_qos.wire_protocol().builtin.discovery_config.initial_announcements.count = 20;
                 participant_qos.wire_protocol().builtin.discovery_config.initial_announcements.period =
                     eprosima::fastrtps::Duration_t(0, 20000000U);
+                // The graph cache is the participant listener: Fast DDS reports every discovered
+                // writer and reader to it (graph_cache.hpp), which is the only public discovery
+                // view this Fast DDS version has. The mask is "all" because a discovery callback
+                // is delivered as a status of the participant listener.
+                auto state = std::make_shared<ParticipantState>(domain_, log_sink_);
+                state->graph = std::make_shared<GraphCache>();
                 eprosima::fastdds::dds::DomainParticipant* dds_participant =
-                    DomainParticipantFactory::get_instance()->create_participant(domain_id_, participant_qos, nullptr,
-                                                                                 StatusMask::none());
+                    DomainParticipantFactory::get_instance()->create_participant(domain_id_, participant_qos,
+                                                                                 state->graph.get(), StatusMask::all());
                 if (dds_participant == nullptr)
                 {
                     return LocalFailure(ErrorCode::kBackendFailure, "create_participant", "returned null");
                 }
 
-                auto state = std::make_shared<ParticipantState>(domain_, log_sink_);
                 state->participant = dds_participant;
+                // A participant is not discovered by itself, so the participant view has to be
+                // seeded with the one this object is (docs/design §3.6).
+                state->graph->SetLocalParticipant(FormatGuidPrefix(
+                    eprosima::fastrtps::rtps::iHandle2GUID(dds_participant->guid())));
                 std::unique_ptr<Participant> created = std::make_unique<FastddsParticipant>(state);
                 participants_.push_back(state);
                 *out = std::move(created);

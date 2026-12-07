@@ -36,6 +36,7 @@
 #include "astra/rmw_cyclonedds/backend.hpp"
 #include "astra/rmw_cyclonedds/detail/dds_error.hpp"
 #include "astra/rmw_cyclonedds/detail/participant_state.hpp"
+#include "astra/rmw_cyclonedds/detail/typed_codec.hpp"
 #include "astra/rmw_cyclonedds/detail/wire_codec.hpp"
 
 namespace astra
@@ -54,10 +55,11 @@ namespace astra
             CycloneSubscription::CycloneSubscription(std::shared_ptr<ParticipantState> state, std::string topic,
                                                      std::string type_name, std::string schema_hash, Qos qos,
                                                      std::size_t capacity, dds_entity_t reader,
-                                                     dds_entity_t read_condition) :
+                                                     dds_entity_t read_condition,
+                                                     std::unique_ptr<TypedCodec> codec) :
                 state_(std::move(state)), topic_(std::move(topic)), type_name_(std::move(type_name)),
                 schema_hash_(std::move(schema_hash)), qos_(qos), capacity_(capacity), reader_(reader),
-                read_condition_(read_condition)
+                read_condition_(read_condition), codec_(std::move(codec))
             {
             }
 
@@ -79,88 +81,155 @@ namespace astra
                 std::size_t attempts = 0;
                 while (attempts < capacity_ && buffered_.size() < capacity_)
                 {
-                    // The sample is caller allocated on purpose: dds_take() then fills memory we
-                    // free with the generated helper, with no middleware loan to return and no
-                    // lifetime tied to the reader.
-                    astra_dds_WireMessage* sample = astra_dds_WireMessage__alloc();
-                    if (sample == nullptr)
-                    {
-                        *error = LocalFailure(ErrorCode::kBackendFailure, "Subscription::Take",
-                                              "allocating the receive sample failed");
-                        return false;
-                    }
-                    std::memset(sample, 0, sizeof(*sample));
-
-                    void* buffer[1] = {sample};
-                    dds_sample_info_t info;
-                    std::memset(&info, 0, sizeof(info));
-                    const dds_return_t received = dds_take(read_condition_, buffer, &info, 1, 1);
                     ++attempts;
-                    if (received < 0)
+                    const TakeStep step = codec_ == nullptr ? TakeEnvelopeStepLocked(error, warning)
+                                                            : TakeTypedStepLocked(error, warning);
+                    if (step == TakeStep::kFailed)
                     {
-                        FreeWireMessage(sample);
-                        *error = DdsFailure(received, "dds_take");
                         return false;
                     }
-                    if (received == 0)
+                    if (step == TakeStep::kEmpty)
                     {
-                        FreeWireMessage(sample);
                         return true;
                     }
-                    if (!info.valid_data)
-                    {
-                        // A dispose or unregister notification carries no payload to deliver.
-                        ++disposed_;
-                        FreeWireMessage(sample);
-                        continue;
-                    }
-
-                    DecodedWireMessage decoded;
-                    const Result conversion = DecodeWireMessage(*sample, &decoded);
-                    if (!conversion)
-                    {
-                        ++dropped_decode_;
-                        ReportDropLocked("decode", "a structurally broken sample", warning);
-                        FreeWireMessage(sample);
-                        continue;
-                    }
-                    if (decoded.version_major != kWireVersionMajor)
-                    {
-                        ++dropped_version_;
-                        ReportDropLocked("version",
-                                         "a sample with wire version " + std::to_string(decoded.version_major) + "." +
-                                             std::to_string(decoded.version_minor) + " (this backend speaks " +
-                                             std::to_string(kWireVersionMajor) + "." +
-                                             std::to_string(kWireVersionMinor) + ")",
-                                         warning);
-                        FreeWireMessage(sample);
-                        continue;
-                    }
-                    if (decoded.message.type_name != type_name_)
-                    {
-                        ++dropped_type_;
-                        ReportDropLocked("type_name",
-                                         "a sample of type '" + decoded.message.type_name + "' (expects '" +
-                                             type_name_ + "')",
-                                         warning);
-                        FreeWireMessage(sample);
-                        continue;
-                    }
-                    if (decoded.message.schema_hash != schema_hash_)
-                    {
-                        ++dropped_schema_;
-                        ReportDropLocked("schema_hash",
-                                         "a sample with schema_hash '" + decoded.message.schema_hash + "' (expects '" +
-                                             schema_hash_ + "')",
-                                         warning);
-                        FreeWireMessage(sample);
-                        continue;
-                    }
-
-                    buffered_.push_back(std::move(decoded.message));
-                    FreeWireMessage(sample);
                 }
                 return true;
+            }
+
+            CycloneSubscription::TakeStep CycloneSubscription::TakeEnvelopeStepLocked(Result* error, std::string* warning)
+            {
+                // The sample is caller allocated on purpose: dds_take() then fills memory we
+                // free with the generated helper, with no middleware loan to return and no
+                // lifetime tied to the reader.
+                astra_dds_WireMessage* sample = astra_dds_WireMessage__alloc();
+                if (sample == nullptr)
+                {
+                    *error = LocalFailure(ErrorCode::kBackendFailure, "Subscription::Take",
+                                          "allocating the receive sample failed");
+                    return TakeStep::kFailed;
+                }
+                std::memset(sample, 0, sizeof(*sample));
+
+                void* buffer[1] = {sample};
+                dds_sample_info_t info;
+                std::memset(&info, 0, sizeof(info));
+                const dds_return_t received = dds_take(read_condition_, buffer, &info, 1, 1);
+                if (received < 0)
+                {
+                    FreeWireMessage(sample);
+                    *error = DdsFailure(received, "dds_take");
+                    return TakeStep::kFailed;
+                }
+                if (received == 0)
+                {
+                    FreeWireMessage(sample);
+                    return TakeStep::kEmpty;
+                }
+                if (!info.valid_data)
+                {
+                    // A dispose or unregister notification carries no payload to deliver.
+                    ++disposed_;
+                    FreeWireMessage(sample);
+                    return TakeStep::kHandled;
+                }
+
+                DecodedWireMessage decoded;
+                const Result conversion = DecodeWireMessage(*sample, &decoded);
+                if (!conversion)
+                {
+                    ++dropped_decode_;
+                    ReportDropLocked("decode", "a structurally broken sample", warning);
+                    FreeWireMessage(sample);
+                    return TakeStep::kHandled;
+                }
+                if (decoded.version_major != kWireVersionMajor)
+                {
+                    ++dropped_version_;
+                    ReportDropLocked("version",
+                                     "a sample with wire version " + std::to_string(decoded.version_major) + "." +
+                                         std::to_string(decoded.version_minor) + " (this backend speaks " +
+                                         std::to_string(kWireVersionMajor) + "." +
+                                         std::to_string(kWireVersionMinor) + ")",
+                                     warning);
+                    FreeWireMessage(sample);
+                    return TakeStep::kHandled;
+                }
+                if (decoded.message.type_name != type_name_)
+                {
+                    ++dropped_type_;
+                    ReportDropLocked("type_name",
+                                     "a sample of type '" + decoded.message.type_name + "' (expects '" +
+                                         type_name_ + "')",
+                                     warning);
+                    FreeWireMessage(sample);
+                    return TakeStep::kHandled;
+                }
+                if (decoded.message.schema_hash != schema_hash_)
+                {
+                    ++dropped_schema_;
+                    ReportDropLocked("schema_hash",
+                                     "a sample with schema_hash '" + decoded.message.schema_hash + "' (expects '" +
+                                         schema_hash_ + "')",
+                                     warning);
+                    FreeWireMessage(sample);
+                    return TakeStep::kHandled;
+                }
+
+                buffered_.push_back(std::move(decoded.message));
+                FreeWireMessage(sample);
+                return TakeStep::kHandled;
+            }
+
+            CycloneSubscription::TakeStep CycloneSubscription::TakeTypedStepLocked(Result* error, std::string* warning)
+            {
+                // A typed topic needs no identity check after the fact: DDS only matches
+                // readers and writers of the same type, so every sample the reader delivers is
+                // a sample of the type it was created with (docs/design/astra_rmw_cyclonedds_cpp.md
+                // "typed topic"). What is left to judge is the conversion.
+                void* sample = codec_->AllocateSample();
+                if (sample == nullptr)
+                {
+                    *error = LocalFailure(ErrorCode::kBackendFailure, "Subscription::Take",
+                                          "allocating the receive sample of '" + type_name_ + "' failed");
+                    return TakeStep::kFailed;
+                }
+
+                void* buffer[1] = {sample};
+                dds_sample_info_t info;
+                std::memset(&info, 0, sizeof(info));
+                const dds_return_t received = dds_take(read_condition_, buffer, &info, 1, 1);
+                if (received < 0)
+                {
+                    codec_->FreeSample(sample);
+                    *error = DdsFailure(received, "dds_take");
+                    return TakeStep::kFailed;
+                }
+                if (received == 0)
+                {
+                    codec_->FreeSample(sample);
+                    return TakeStep::kEmpty;
+                }
+                if (!info.valid_data)
+                {
+                    ++disposed_;
+                    codec_->FreeSample(sample);
+                    return TakeStep::kHandled;
+                }
+
+                SerializedMessage message;
+                message.type_name = type_name_;
+                std::string detail;
+                const bool converted = codec_->WriteSample(sample, &message.payload, &detail);
+                codec_->FreeSample(sample);
+                if (!converted)
+                {
+                    ++dropped_decode_;
+                    ReportDropLocked("decode", "a sample Cyclone DDS could not serialize: " + detail, warning);
+                    return TakeStep::kHandled;
+                }
+
+                buffered_.push_back(std::move(message));
+                return TakeStep::kHandled;
             }
 
             void CycloneSubscription::ReportDropLocked(const char* reason, const std::string& detail,

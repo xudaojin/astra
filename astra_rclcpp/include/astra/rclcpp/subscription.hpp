@@ -30,6 +30,7 @@
 #include <memory>
 #include <mutex>
 #include <string>
+#include <type_traits>
 #include <utility>
 
 #include "astra/rcl/subscription.hpp"
@@ -46,6 +47,28 @@ namespace astra
 {
     namespace rclcpp
     {
+        namespace detail
+        {
+
+            /// Detects a Clear() member on the message type.
+            ///
+            /// A typed subscription takes every sample into one reused probe object, so after
+            /// the sample was moved out the probe has to be emptied. A generated IDL
+            /// aggregate has no such member and is emptied by assigning a default constructed
+            /// value; a message type that offers Clear() (a hand written type behind an ADL
+            /// astra_msg_type_support() hook, §3.9) empties itself. This trait is the whole
+            /// difference: the take path below stays one implementation.
+            template <typename T, typename = void>
+            struct HasClear : std::false_type
+            {
+            };
+
+            template <typename T>
+            struct HasClear<T, std::void_t<decltype(std::declval<T&>().Clear())>> : std::true_type
+            {
+            };
+
+        } // namespace detail
 
         /// Per subscription options.
         struct SubscriptionOptions
@@ -75,7 +98,7 @@ namespace astra
             /// (keep-last: depth, keep-all: 1024).
             std::size_t buffer_capacity = 0;
 
-            /// TypeSupport to use instead of type_support_of<T>().
+            /// TypeSupportHandle to use instead of type_support_of<T>().
             typesupport::TypeSupportPtr type_support;
         };
 
@@ -203,7 +226,16 @@ namespace astra
                 // Move the sample out of the reusable probe, so a take that finds nothing
                 // allocates nothing (§4.4).
                 auto delivered = std::make_shared<T>(std::move(*probe_));
-                probe_->Clear();
+                if constexpr (detail::HasClear<T>::value)
+                {
+                    probe_->Clear();
+                }
+                else
+                {
+                    // An IDL aggregate: a moved-from aggregate is valid but unspecified, and
+                    // assigning a fresh default keeps the probe empty for the next take.
+                    *probe_ = T{};
+                }
                 *message = std::move(delivered);
                 return true;
             }

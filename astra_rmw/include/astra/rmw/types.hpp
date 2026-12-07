@@ -20,6 +20,7 @@
 #ifndef ASTRA_RMW_TYPES_HPP_
 #define ASTRA_RMW_TYPES_HPP_
 
+#include <cstddef>
 #include <cstdint>
 #include <string>
 #include <vector>
@@ -41,7 +42,13 @@ namespace astra
         /// virtual function is therefore an ABI change: it must be appended after the
         /// last virtual function of its class, and this constant must be incremented in
         /// the same commit.
-        constexpr std::uint32_t kBackendAbiVersion = 1;
+        ///
+        /// History: 1 was the first frozen version; 2 appended
+        /// Participant::CountEndpoints(), Participant::GetParticipants() and
+        /// Participant::GetEndpointInfo() after Participant::Domain(), and changed the
+        /// meaning (not the signature) of Participant::GetTopicNamesAndTypes() from "the
+        /// topics this participant registered" to "the DDS graph of the domain".
+        constexpr std::uint32_t kBackendAbiVersion = 2;
 
         /// One message on its way through the transport: the wire identity of a message
         /// type (docs/02-wire-protocol.md §3 and §5) plus the already serialized bytes.
@@ -140,6 +147,52 @@ namespace astra
             std::string type_name;
             /// Schema hash of that type; empty only when the backend could not learn it
             /// yet (docs/02-wire-protocol.md §7).
+            std::string schema_hash;
+        };
+
+        /// How many endpoints of one topic exist in the domain, as reported by
+        /// Participant::CountEndpoints().
+        ///
+        /// Counted across every participant and every process of the domain, including
+        /// the endpoints of the querying participant itself.
+        struct EndpointCounts
+        {
+            /// Data writers of the topic.
+            std::size_t publishers{0};
+            /// Data readers of the topic.
+            std::size_t subscribers{0};
+        };
+
+        /// One participant of the domain, as reported by Participant::GetParticipants().
+        ///
+        /// Only the vendor identity of the participant is exposed here. Node names, PIDs
+        /// and the rest of the ROS 2 node graph come from rclcpp's discovery_info topic
+        /// and are deliberately not part of the rmw layer.
+        struct ParticipantInfo
+        {
+            /// Opaque, domain unique identity of the participant; only equality and
+            /// stability are defined. The Cyclone DDS backend reports the 128 bit DDS GUID
+            /// as 32 lowercase hex digits in four groups, for example
+            /// "0110389d.c28e4d6e.adb26789.000001c1".
+            std::string guid;
+        };
+
+        /// One endpoint (data writer or data reader) of one topic, as reported by
+        /// Participant::GetEndpointInfo().
+        struct EndpointInfo
+        {
+            /// Opaque, domain unique identity of the endpoint (the DDS GUID of the
+            /// writer/reader). Stable while the endpoint exists; only equality is defined.
+            std::string guid;
+            /// True for a data writer, false for a data reader.
+            bool is_publisher{false};
+            /// Business type the endpoint carries, when the backend can learn it; empty
+            /// otherwise. On a single envelope wire protocol this never comes from the DDS
+            /// type name: a backend has to read it out of the endpoint identity its own
+            /// side published (docs/design/astra_rmw_cyclonedds_cpp.md §3.5).
+            std::string type_name;
+            /// Schema hash of that type, 32 lowercase hexadecimal characters, or empty
+            /// when the endpoint did not publish one.
             std::string schema_hash;
         };
 

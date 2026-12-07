@@ -38,12 +38,18 @@ namespace astra
         namespace fastrtps
         {
 
-            /// Fast DDS data writer on one topic, carrying the envelope type.
+            /// Fast DDS data writer on one topic: the envelope type, or the real IDL type of a typed
+            /// topic (docs/design "typed topic").
             class FastddsPublisher final : public Publisher
             {
             public:
-                FastddsPublisher(std::shared_ptr<ParticipantState> state, std::string topic, Qos qos,
-                                 eprosima::fastdds::dds::DataWriter* writer);
+                /// @param type_name business type of the topic, compared against every sample's
+                ///        @c SerializedMessage::type_name.
+                /// @param typed true on a topic whose DDS type is @p type_name itself: the payload is
+                ///        then the XCDR1 bytes of the user type and no envelope is built.
+                FastddsPublisher(std::shared_ptr<ParticipantState> state, std::string topic, std::string type_name,
+                                 bool typed, Qos qos, eprosima::fastdds::dds::DataWriter* writer,
+                                 GraphEndpoint endpoint);
                 ~FastddsPublisher() override;
 
                 FastddsPublisher(const FastddsPublisher&) = delete;
@@ -57,8 +63,15 @@ namespace astra
             private:
                 std::shared_ptr<ParticipantState> state_;
                 std::string topic_;
+                std::string type_name_;
+                /// Non-envelope path: the payload is the user type's XCDR1 bytes
+                /// (docs/design "typed topic").
+                bool typed_{false};
                 Qos qos_;
                 eprosima::fastdds::dds::DataWriter* writer_{nullptr};
+                /// Graph entry of this writer; @c guid_ is what the discovery view is keyed on.
+                GraphEndpoint endpoint_;
+                std::string guid_;
                 /// True once the first Publish() ran its bounded match wait (see publisher.cc).
                 bool first_publish_{true};
             };

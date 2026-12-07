@@ -31,14 +31,14 @@ namespace astra
         namespace detail
         {
 
-            /// Publishes the TypeSupport of the entity that is calling into astra_rcl.
+            /// Publishes the TypeSupportHandle of the entity that is calling into astra_rcl.
             ///
             /// Why this exists: the C ABI of astra_rcl is type erased down to four plain
             /// function pointers (astra/rcl/type_support.hpp), and none of them receives the
             /// per-entity state. A vtable therefore cannot be bound to one publisher's
-            /// TypeSupport by construction. Since astra_rcl calls serialize/deserialize
+            /// TypeSupportHandle by construction. Since astra_rcl calls serialize/deserialize
             /// synchronously on the calling thread, astra::rclcpp installs the entity's
-            /// TypeSupport for exactly the duration of that call, which keeps one instance
+            /// TypeSupportHandle for exactly the duration of that call, which keeps one instance
             /// per entity (and lets a test inject a counting wrapper) instead of one
             /// process-wide instance per message type.
             ///
@@ -53,7 +53,7 @@ namespace astra
                 RclCallScope(const RclCallScope&) = delete;
                 RclCallScope& operator=(const RclCallScope&) = delete;
 
-                /// The TypeSupport installed on this thread, or null outside a scope.
+                /// The TypeSupportHandle installed on this thread, or null outside a scope.
                 static const typesupport::TypeSupportPtr* current() noexcept;
 
             private:

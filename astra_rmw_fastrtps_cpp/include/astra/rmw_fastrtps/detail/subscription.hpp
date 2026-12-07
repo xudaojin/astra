@@ -42,7 +42,8 @@ namespace astra
         namespace fastrtps
         {
 
-            /// Fast DDS data reader on one topic, carrying the envelope type.
+            /// Fast DDS data reader on one topic: the envelope type, or the real IDL type of a typed
+            /// topic (docs/design "typed topic").
             ///
             /// Samples are pulled, never pushed: no listener is installed, so no DDS thread
             /// ever runs code of this module (docs/00 §7). Take() drains the reader into
@@ -62,9 +63,12 @@ namespace astra
                     std::uint64_t decode_failed{0};
                 };
 
+                /// @param typed true on a topic whose DDS type is @p type_name itself: a taken
+                ///        sample is the XCDR1 body of the user type, so it is delivered as is and
+                ///        the envelope identity checks below do not apply.
                 FastddsSubscription(std::shared_ptr<ParticipantState> state, std::string topic, std::string type_name,
-                                    std::string schema_hash, Qos qos, std::size_t capacity,
-                                    eprosima::fastdds::dds::DataReader* reader);
+                                    std::string schema_hash, bool typed, Qos qos, std::size_t capacity,
+                                    eprosima::fastdds::dds::DataReader* reader, GraphEndpoint endpoint);
                 ~FastddsSubscription() override;
 
                 FastddsSubscription(const FastddsSubscription&) = delete;
@@ -88,6 +92,19 @@ namespace astra
                 std::uint64_t DisposedSamples() const { return disposed_.load(); }
 
             private:
+                /// What one take step of a typed topic did.
+                enum class TakeStep
+                {
+                    kHandled,
+                    kEmpty,
+                    kFailed
+                };
+
+                /// One take on a typed topic: no identity check after the fact, because DDS only
+                /// matches a reader with writers of the type it was created with
+                /// (docs/design "typed topic"). The caller holds ParticipantState::mutex.
+                TakeStep TakeTypedStepLocked(Result* error);
+
                 /// Move everything the reader currently holds into @c buffered_, dropping the
                 /// samples this subscription must not deliver. The caller holds
                 /// ParticipantState::mutex.
@@ -106,9 +123,15 @@ namespace astra
                 std::string topic_;
                 std::string type_name_;
                 std::string schema_hash_;
+                /// Non-envelope path: samples are the user type's XCDR1 bytes
+                /// (docs/design "typed topic").
+                bool typed_{false};
                 Qos qos_;
                 std::size_t capacity_;
                 eprosima::fastdds::dds::DataReader* reader_{nullptr};
+                /// Graph entry of this reader; @c guid_ is what the discovery view is keyed on.
+                GraphEndpoint endpoint_;
+                std::string guid_;
                 std::deque<SerializedMessage> buffered_;
                 std::atomic<std::uint64_t> disposed_{0};
                 std::atomic<std::uint64_t> dropped_schema_{0};

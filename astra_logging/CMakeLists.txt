@@ -5,7 +5,7 @@ find_package(Threads REQUIRED)
 
 astra_add_module(NAME astra_logging
     SOURCES
-    src/severity.cc
+    src/kind.cc
     src/format.cc
     src/sink.cc
     src/logger.cc
@@ -17,10 +17,17 @@ astra_add_module(NAME astra_logging
 astra_add_header_check(MODULE astra_logging)
 
 if (ASTRA_BUILD_TESTS)
+    # Structural guard (same shape as astra.structure.* / astra.style.*): the macro family
+    # is closed at six names, and the deleted named variant is spelled nowhere.
+    add_test(NAME astra_logging.macro_family
+        COMMAND ${CMAKE_COMMAND}
+            -DASTRA_SOURCE_DIR=${CMAKE_SOURCE_DIR}
+            -P ${CMAKE_CURRENT_SOURCE_DIR}/test/check_macro_family.cmake)
+
     astra_add_test(MODULE astra_logging NAME format
         SOURCES test/test_format.cc)
-    astra_add_test(MODULE astra_logging NAME severity
-        SOURCES test/test_severity.cc DEPS Threads::Threads)
+    astra_add_test(MODULE astra_logging NAME kind
+        SOURCES test/test_kind.cc DEPS Threads::Threads)
     astra_add_test(MODULE astra_logging NAME defaults
         SOURCES test/test_defaults.cc DEPS Threads::Threads)
     astra_add_test(MODULE astra_logging NAME sink

@@ -26,33 +26,47 @@
 #include <utility>
 #include <vector>
 
-#include "astra/typesupport/protobuf_type_support.hpp"
+#include "astra/rcutils/error_handling.hpp"
+#include "astra/typesupport/idl_type_support_bridge.hpp"
 #include "astra/typesupport/type_support.hpp"
-#include "vehicle_state.pb.h"
 
+#include "astra_msg_v1_VehicleState.hpp"
+
+// The messages under test are the IDL generated aggregate of
+// test/idl/vehicle_state.idl, reached through the TypeSupportPtr adapter of
+// astra/typesupport/idl_type_support_bridge.hpp (docs/design/astra_typesupport.md §9.10).
+//
 // This file deliberately does NOT replace the global operator new/delete. Such a
 // replacement cannot be scoped to the object under test: it intercepts the whole
-// process, including libprotobuf's own static-initialization allocations, and
-// freeing operator-new memory with free() is exactly the alloc-dealloc mismatch
-// AddressSanitizer reports. The deleter's correctness is therefore judged by
-// the sanitizers (no leak, no double free, no allocator mismatch) plus the
-// functional round trips below, which prove the erased pointer addresses the
-// right google::protobuf::Message subobject (docs/design/astra_typesupport.md §7.3).
+// process, gtest included, and freeing operator-new memory with free() is exactly the
+// alloc-dealloc mismatch AddressSanitizer reports. The deleter's correctness is
+// therefore judged by the sanitizers (no leak, no double free, no allocator mismatch)
+// plus the functional round trips below, which prove the erased pointer is released by
+// the destroy_message() of the type it was created from (§7.3).
 
 namespace
 {
 
     using astra::msg::v1::VehicleState;
     using astra::typesupport::MessageDeleter;
-    using astra::typesupport::ProtobufTypeSupport;
+    using astra::typesupport::TypeSupportPtr;
 
-    constexpr const char kTypeName[] = "astra.msg.v1.VehicleState";
-    constexpr const char kSchemaHash[] = "92ef11c1b9d65819860bd1e3d64d4bc1";
-
-    VehicleState* as_vehicle_state(void* message)
+    /// The ops table astra_idl_gen emitted for VehicleState (vehicle_state_type_support.cc).
+    const astra::typesupport::IdlTypeSupportOps& vehicle_state_ops()
     {
-        return dynamic_cast<VehicleState*>(static_cast<::google::protobuf::Message*>(message));
+        return *astra_idl_type_support_ops(static_cast<const VehicleState*>(nullptr));
     }
+
+    TypeSupportPtr vehicle_state_type_support()
+    {
+        TypeSupportPtr support = astra::typesupport::make_idl_type_support(vehicle_state_ops());
+        EXPECT_NE(nullptr, support);
+        return support;
+    }
+
+    /// The erased pointer of an IDL sample is the aggregate itself: there is no base
+    /// subobject to cast through.
+    VehicleState* as_vehicle_state(void* message) { return static_cast<VehicleState*>(message); }
 
 } // namespace
 
@@ -74,58 +88,54 @@ TEST(MessageDeleterTest, DestroyingAFailedCreateIsSafe)
 
 TEST(MessageDeleterTest, CreatedMessageIsAUsableVehicleState)
 {
-    ProtobufTypeSupport<VehicleState> support(kTypeName, kSchemaHash);
-    std::unique_ptr<void, MessageDeleter> message = support.create_message();
+    TypeSupportPtr support = vehicle_state_type_support();
+    std::unique_ptr<void, MessageDeleter> message = support->create_message();
     ASSERT_NE(nullptr, message.get());
 
-    // The type erased pointer must address the Message subobject of a real
-    // VehicleState, so both the base interface and the concrete type are usable.
-    auto* erased = static_cast<::google::protobuf::Message*>(message.get());
-    EXPECT_EQ(kTypeName, erased->GetDescriptor()->full_name());
-    auto* typed = dynamic_cast<VehicleState*>(erased);
-    ASSERT_NE(nullptr, typed);
-    typed->set_vehicle_id("created");
-    typed->set_speed_mps(3.5);
-    typed->set_stamp_ns(7);
-    typed->add_wheel_speeds(1.0);
-    typed->add_wheel_speeds(2.0);
+    // The deleter of the adapter releases the sample through the table's own
+    // destroy_message(), so the pointer is a real VehicleState and stays one.
+    VehicleState* typed = as_vehicle_state(message.get());
+    typed->vehicle_id = "created";
+    typed->speed_mps = 3.5;
+    typed->stamp_ns = 7;
+    typed->wheel_speeds = {1.0, 2.0};
 
     std::vector<std::uint8_t> buffer;
-    ASSERT_TRUE(support.serialize(message.get(), buffer));
-    EXPECT_EQ(typed->ByteSizeLong(), buffer.size());
+    ASSERT_TRUE(support->serialize(message.get(), buffer));
+    EXPECT_FALSE(buffer.empty());
 
     // Serialization must not borrow from the message: destroy it first, then parse
     // the bytes into a second message produced by the same factory.
     message.reset();
     EXPECT_EQ(nullptr, message.get());
 
-    std::unique_ptr<void, MessageDeleter> parsed = support.create_message();
+    std::unique_ptr<void, MessageDeleter> parsed = support->create_message();
     ASSERT_NE(nullptr, parsed.get());
-    ASSERT_TRUE(support.deserialize(buffer.data(), buffer.size(), parsed.get()));
+    ASSERT_TRUE(support->deserialize(buffer.data(), buffer.size(), parsed.get()));
 
-    auto* parsed_typed = as_vehicle_state(parsed.get());
+    const VehicleState* parsed_typed = as_vehicle_state(parsed.get());
     ASSERT_NE(nullptr, parsed_typed);
-    EXPECT_EQ("created", parsed_typed->vehicle_id());
-    EXPECT_DOUBLE_EQ(3.5, parsed_typed->speed_mps());
-    EXPECT_EQ(7, parsed_typed->stamp_ns());
-    ASSERT_EQ(2, parsed_typed->wheel_speeds_size());
-    EXPECT_DOUBLE_EQ(1.0, parsed_typed->wheel_speeds(0));
-    EXPECT_DOUBLE_EQ(2.0, parsed_typed->wheel_speeds(1));
+    EXPECT_EQ("created", parsed_typed->vehicle_id);
+    EXPECT_DOUBLE_EQ(3.5, parsed_typed->speed_mps);
+    EXPECT_EQ(7, parsed_typed->stamp_ns);
+    ASSERT_EQ(2U, parsed_typed->wheel_speeds.size());
+    EXPECT_DOUBLE_EQ(1.0, parsed_typed->wheel_speeds[0]);
+    EXPECT_DOUBLE_EQ(2.0, parsed_typed->wheel_speeds[1]);
 }
 
 TEST(MessageDeleterTest, RepeatedCreateAndDestroyIsLeakFree)
 {
-    ProtobufTypeSupport<VehicleState> support(kTypeName, kSchemaHash);
+    TypeSupportPtr support = vehicle_state_type_support();
     constexpr int kIterations = 1000;
 
     for (int iteration = 0; iteration < kIterations; ++iteration)
     {
-        std::unique_ptr<void, MessageDeleter> message = support.create_message();
+        std::unique_ptr<void, MessageDeleter> message = support->create_message();
         ASSERT_NE(nullptr, message.get()) << "iteration " << iteration;
         VehicleState* typed = as_vehicle_state(message.get());
         ASSERT_NE(nullptr, typed) << "iteration " << iteration;
-        typed->set_vehicle_id("loop");
-        typed->add_wheel_speeds(static_cast<double>(iteration));
+        typed->vehicle_id = "loop";
+        typed->wheel_speeds.push_back(static_cast<double>(iteration));
         // Destruction at the end of every iteration is the assertion: under
         // ASAN/LSan a leak, a double free or an allocator mismatch fails the run.
     }
@@ -134,11 +144,11 @@ TEST(MessageDeleterTest, RepeatedCreateAndDestroyIsLeakFree)
 
 TEST(MessageDeleterTest, MovingTheUniquePtrReleasesTheMessageExactlyOnce)
 {
-    ProtobufTypeSupport<VehicleState> support(kTypeName, kSchemaHash);
-    std::unique_ptr<void, MessageDeleter> first = support.create_message();
+    TypeSupportPtr support = vehicle_state_type_support();
+    std::unique_ptr<void, MessageDeleter> first = support->create_message();
     ASSERT_NE(nullptr, first.get());
     void* const raw = first.get();
-    as_vehicle_state(first.get())->set_vehicle_id("moved");
+    as_vehicle_state(first.get())->vehicle_id = "moved";
 
     std::unique_ptr<void, MessageDeleter> second = std::move(first);
     EXPECT_EQ(nullptr, first.get()); // the moved-from pointer owns nothing
@@ -149,3 +159,22 @@ TEST(MessageDeleterTest, MovingTheUniquePtrReleasesTheMessageExactlyOnce)
     EXPECT_EQ(nullptr, second.get());
     EXPECT_EQ(nullptr, first.get());
 }
+
+TEST(MessageDeleterTest, ReportsAMessageTheTypeSupportCannotRelease)
+{
+    // A TypeSupportHandle that hands out a message without naming its release function breaks
+    // the type erasure contract: an IDL aggregate has no base class, so nothing generic
+    // can destroy it. The deleter reports that instead of calling a null function
+    // pointer (type_support.hpp).
+    MessageDeleter deleter;
+    ASSERT_EQ(nullptr, deleter.destroy);
+
+    int sample = 0;
+    deleter(&sample);
+    const astra_rcutils_error_state_t* state = astra_rcutils_get_error_state();
+    ASSERT_NE(nullptr, state);
+    ASSERT_NE(nullptr, state->message);
+    EXPECT_NE(std::string(state->message).find("destroy is null"), std::string::npos)
+        << state->message;
+}
+

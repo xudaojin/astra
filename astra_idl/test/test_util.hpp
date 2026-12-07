@@ -33,7 +33,7 @@
 #include <vector>
 
 /// Helpers shared by the astra_idl tests: temporary directories, file IO, child
-/// processes (protoc / astra_gen) and the fixture paths injected by CMake.
+/// processes (astra_idl_gen) and the fixture paths injected by CMake.
 namespace astra_idl_test
 {
 
@@ -153,38 +153,21 @@ namespace astra_idl_test
         return result;
     }
 
-#ifdef ASTRA_IDL_TEST_PROTOC
-    inline std::string protoc_path() { return ASTRA_IDL_TEST_PROTOC; }
+#ifdef ASTRA_IDL_TEST_IDL_GEN
+    inline std::string idl_gen_path() { return ASTRA_IDL_TEST_IDL_GEN; }
 #endif
 
-#ifdef ASTRA_IDL_TEST_PROTO_DIR
-    inline std::string proto_dir() { return ASTRA_IDL_TEST_PROTO_DIR; }
+#ifdef ASTRA_IDL_TEST_IDL_GOLDEN_DIR
+    inline std::string idl_golden_dir() { return ASTRA_IDL_TEST_IDL_GOLDEN_DIR; }
 #endif
 
-#ifdef ASTRA_IDL_TEST_GOLDEN_DIR
-    inline std::string golden_dir() { return ASTRA_IDL_TEST_GOLDEN_DIR; }
+#ifdef ASTRA_IDL_TEST_IDL_FIXTURE_DIR
+    inline std::string idl_fixture_dir() { return ASTRA_IDL_TEST_IDL_FIXTURE_DIR; }
 #endif
 
-#ifdef ASTRA_IDL_TEST_ASTRA_GEN
-    inline std::string astra_gen_path() { return ASTRA_IDL_TEST_ASTRA_GEN; }
+#ifdef ASTRA_IDL_TEST_IDL_STATUS_IDL
+    inline std::string idl_status_idl() { return ASTRA_IDL_TEST_IDL_STATUS_IDL; }
 #endif
-
-    /// protoc --descriptor_set_out --include_imports for @p protos.
-    ///
-    /// @p proto_dir is the import root, @p protos are absolute paths, and
-    /// @p extra_flags is appended verbatim (e.g. "--include_source_info").
-    inline CommandResult make_descriptor_set(const std::string& include_root, const std::vector<std::string>& protos,
-                                             const std::string& descriptor_path,
-                                             const std::string& extra_flags = std::string())
-    {
-        std::string command = protoc_path() + " --descriptor_set_out=" + shell_quote(descriptor_path) +
-            " --include_imports -I " + shell_quote(include_root) + " " + extra_flags;
-        for (const std::string& proto : protos)
-        {
-            command += " " + shell_quote(proto);
-        }
-        return run_command(command);
-    }
 
 } // namespace astra_idl_test
 

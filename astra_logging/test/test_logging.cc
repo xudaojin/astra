@@ -24,7 +24,7 @@
 #include <vector>
 
 #include "astra/logging/logging.hpp"
-#include "astra/logging/severity.hpp"
+#include "astra/logging/kind.hpp"
 #include "astra/logging/sink.hpp"
 #include "test_util.hpp"
 
@@ -35,10 +35,10 @@ using astra_logging_test::make_record;
 TEST(LoggingTest, DefaultLevelRoundtrip)
 {
     logging::initialize();
-    logging::set_default_level(logging::Severity::Info);
-    EXPECT_EQ(logging::Severity::Info, logging::default_level());
-    logging::set_default_level(logging::Severity::Warn);
-    EXPECT_EQ(logging::Severity::Warn, logging::default_level());
+    logging::set_default_level(logging::Kind::Info);
+    EXPECT_EQ(logging::Kind::Info, logging::default_level());
+    logging::set_default_level(logging::Kind::Warn);
+    EXPECT_EQ(logging::Kind::Warn, logging::default_level());
 }
 
 TEST(LoggingTest, SetSinksReplacesTheListAndKeepsOrder)
@@ -47,24 +47,24 @@ TEST(LoggingTest, SetSinksReplacesTheListAndKeepsOrder)
     auto second = std::make_shared<CapturingSink>();
     logging::initialize();
     logging::set_async(false);
-    logging::set_default_level(logging::Severity::Debug);
+    logging::set_default_level(logging::Kind::Debug);
     logging::set_sinks({first, second});
 
     logging::Logger& logger = logging::get_logger("logging.sinks");
-    logger.set_level(logging::Severity::Debug);
-    logger.log(make_record(logging::Severity::Info, "first"));
-    logger.log(make_record(logging::Severity::Info, "second"));
+    logger.set_level(logging::Kind::Debug);
+    logger.log(make_record(logging::Kind::Info, "first"));
+    logger.log(make_record(logging::Kind::Info, "second"));
     ASSERT_EQ(2u, first->count());
     ASSERT_EQ(2u, second->count());
     EXPECT_EQ("first", first->records()[0].message);
     EXPECT_EQ("second", first->records()[1].message);
 
     logging::set_sinks({second});
-    logger.log(make_record(logging::Severity::Info, "third"));
+    logger.log(make_record(logging::Kind::Info, "third"));
     EXPECT_EQ(2u, first->count());
     EXPECT_EQ(3u, second->count());
     EXPECT_EQ("third", second->records()[2].message);
-    logging::set_default_level(logging::Severity::Warn);
+    logging::set_default_level(logging::Kind::Warn);
 }
 
 TEST(LoggingTest, AddSinkAppendsAndIgnoresNull)
@@ -75,8 +75,8 @@ TEST(LoggingTest, AddSinkAppendsAndIgnoresNull)
     logging::add_sink(nullptr);
     logging::add_sink(capture);
     logging::Logger& logger = logging::get_logger("logging.add_sink");
-    logger.set_level(logging::Severity::Info);
-    logger.log(make_record(logging::Severity::Info, "appended"));
+    logger.set_level(logging::Kind::Info);
+    logger.log(make_record(logging::Kind::Info, "appended"));
     EXPECT_EQ(1u, capture->count());
 }
 
@@ -86,12 +86,12 @@ TEST(LoggingTest, StatisticsCountWrittenRecords)
     logging::initialize();
     logging::set_sinks({capture});
     logging::Logger& logger = logging::get_logger("logging.statistics");
-    logger.set_level(logging::Severity::Info);
+    logger.set_level(logging::Kind::Info);
 
     const logging::Statistics before = logging::statistics();
-    logger.log(make_record(logging::Severity::Info, "one"));
-    logger.log(make_record(logging::Severity::Info, "two"));
-    logger.log(make_record(logging::Severity::Warn, "three"));
+    logger.log(make_record(logging::Kind::Info, "one"));
+    logger.log(make_record(logging::Kind::Info, "two"));
+    logger.log(make_record(logging::Kind::Warn, "three"));
     const logging::Statistics after = logging::statistics();
     EXPECT_EQ(3u, after.written - before.written);
     EXPECT_EQ(before.dropped, after.dropped);
@@ -117,15 +117,15 @@ TEST(LoggingTest, ShutdownDropsFurtherRecordsAndIsRepeatable)
     logging::set_async(false);
     logging::set_sinks({capture});
     logging::Logger& logger = logging::get_logger("logging.shutdown");
-    logger.set_level(logging::Severity::Info);
-    logger.log(make_record(logging::Severity::Info, "before shutdown"));
+    logger.set_level(logging::Kind::Info);
+    logger.log(make_record(logging::Kind::Info, "before shutdown"));
     ASSERT_EQ(1u, capture->count());
 
     logging::shutdown();
     const logging::Statistics before = logging::statistics();
     for (int index = 0; index < 5; ++index)
     {
-        logger.log(make_record(logging::Severity::Error, "after shutdown"));
+        logger.log(make_record(logging::Kind::Error, "after shutdown"));
     }
     EXPECT_EQ(1u, capture->count());
     EXPECT_EQ(before.written, logging::statistics().written);
@@ -135,7 +135,7 @@ TEST(LoggingTest, ShutdownDropsFurtherRecordsAndIsRepeatable)
     logging::initialize();
     auto after_restart = std::make_shared<CapturingSink>();
     logging::add_sink(after_restart);
-    logger.log(make_record(logging::Severity::Info, "after restart"));
+    logger.log(make_record(logging::Kind::Info, "after restart"));
     EXPECT_EQ(1u, after_restart->count());
 }
 
@@ -144,13 +144,13 @@ TEST(LoggingTest, InitializeKeepsConfiguredSinksAndLevels)
     auto capture = std::make_shared<CapturingSink>();
     logging::initialize();
     logging::set_sinks({capture});
-    logging::set_default_level(logging::Severity::Error);
+    logging::set_default_level(logging::Kind::Error);
     logging::initialize();
-    EXPECT_EQ(logging::Severity::Error, logging::default_level());
+    EXPECT_EQ(logging::Kind::Error, logging::default_level());
 
     logging::Logger& logger = logging::get_logger("logging.initialize_idempotent");
-    logger.set_level(logging::Severity::Error);
-    logger.log(make_record(logging::Severity::Error, "kept"));
+    logger.set_level(logging::Kind::Error);
+    logger.log(make_record(logging::Kind::Error, "kept"));
     EXPECT_EQ(1u, capture->count());
-    logging::set_default_level(logging::Severity::Warn);
+    logging::set_default_level(logging::Kind::Warn);
 }

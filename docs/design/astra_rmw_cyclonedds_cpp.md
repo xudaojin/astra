@@ -20,7 +20,7 @@ astra_rmw 接口的 Cyclone DDS 实现：把"统一抽象"落到真实 DDS 上�
    astra_dds_WireMessage ↔ rmw::SerializedMessage 的双向转换。
 4. QoS 映射（src/qos_mapping.cc，8 个维度，逐项对齐 docs/02 §6）、topic 命名
    （src/topic_naming.cc，对齐 docs/02 §3）、信封身份校验（§4.3）。
-5. 插件自证：契约套件 11 例 + 单元测试 + 插件加载测试 + **跨进程 E2E**（§7）。
+5. 插件自证：契约套件 13 例 + 单元测试 + 插件加载测试 + **跨进程 E2E**（样本往返与图查询各一个，§7）。
 
 ### 1.3 不做什么（防职责膨胀）
 
@@ -39,8 +39,10 @@ astra_rmw 接口的 Cyclone DDS 实现：把"统一抽象"落到真实 DDS 上�
 
 | 能力                                     | 本后端的语义                                                                                                             | 原因 / 证据                                                                                                                                                                                                                                                                                          |
 |----------------------------------------|--------------------------------------------------------------------------------------------------------------------|--------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
-| GetTopicNamesAndTypes() 的 discovery 视图 | **本 participant 的进程内登记表**（CreatePublisher/CreateSubscription 注册的 topic -> (type_name, schema_hash)），**不是** DDS 图查询 | Cyclone 11.0.1 无图枚举 API：grep -n 'dds_get_topic_names' /usr/include/dds/dds.h 无输出；公开 API 只有 dds_find_topic(scope, participant, name, type_info, timeout)（需预先知道名字与 typeinfo，且会阻塞到 timeout）。docs/02 §7 已允许"缓存缺失时不阻塞调用"。语义由 test/test_discovery_semantics.cc 断言：另一 participant 创建的 topic **不出现**在列表里 |
-| 跨进程 discovery 的程序化视图                   | 不提供                                                                                                                | 同上；跨进程的真实发现只影响 DDS 匹配（MatchedPublishers/MatchedSubscriptions 可见），不进入 GetTopicNamesAndTypes()                                                                                                                                                                                                     |
+| 图查询（GetTopicNamesAndTypes / CountEndpoints / GetParticipants / GetEndpointInfo） | **DDS 真实图**：在 participant 上惰性建 DCPSTOPIC/DCPSPUBLICATION/DCPSSUBSCRIPTION/DCPSPARTICIPANT 四个 builtin reader，用 dds_read 读，按 200 ms TTL 缓存；跨 participant、**跨进程**（§3.5、§4.3(e)） | Cyclone 没有"枚举图的函数"，但 builtin topic 就是图的发现数据，rmw_cyclonedds 也是这么做的。实测：同进程两个 participant 互相可见；跨进程用 test/run_cross_process_graph.sh 两进程验收 |
+| ~~图查询 = 本 participant 的登记表~~（**已撤销**） | ABI 1 的实现是进程内登记表，因此"看不到别的 participant"。ABI 2 起改为上面的 DDS 图 | 旧限制的实测根据是"无图枚举 API"，但那个结论漏了 builtin topic：dds.h:154 起就有 DDS_BUILTIN_TOPIC_DCPSPARTICIPANT/DCPSTOPIC/DCPSPUBLICATION/DCPSSUBSCRIPTION 与 dds_builtintopic_* 结构。旧用例 test/test_discovery_semantics.cc 曾断言"另一 participant 的 topic 不出现"，现在**断言已翻转**（用例改名为 ReportsTheGraphOfTheDomainAcrossParticipants） |
+| 端点业务类型名（DDS 类型名）                     | DDS 侧的 topic/endpoint type_name 恒为 astra::dds::WireMessage；业务类型名与 schema hash 由本后端写进端点 **USER_DATA** QoS，图查询从那里读回（§3.5） | docs/02 §1/D1 的代价；USER_DATA 随发现传播，实测 DCPSPUBLICATION/DCPSSUBSCRIPTION 都能读到 "astra:type=…;schema=…" |
+| 节点名 / 命名空间 / PID 的图视图               | 不提供                                                                                                                | 属于 rclcpp 的 discovery_info topic（ROS 2 的 rmw_node_info 同层），rmw 层只有 guid                                                                                                                                                                                                                          |
 | 内容过滤（content filtering）                | 不支持                                                                                                                | 单信封协议下 DDS 只看到 WireMessage（docs/02 §1 已记录该代价）                                                                                                                                                                                                                                                    |
 | DDS listener / 回调线程                    | 不使用                                                                                                                | docs/00 §7 要求后端线程只做"入队 + 唤醒"；本实现直接不注册 listener，样本由 Take 拉取                                                                                                                                                                                                                                       |
 | 零拷贝 / loan API                         | 不使用                                                                                                                | 信封里有 char* 与 sequence<octet>，loan 依赖固定布局样本；且 docs/02 §4 要求后端不做字节解释，拷贝一次即可                                                                                                                                                                                                                        |
@@ -55,23 +57,28 @@ astra_rmw 接口的 Cyclone DDS 实现：把"统一抽象"落到真实 DDS 上�
 | 依赖                               | 类型               | 用途                                                                                                                                                                                             |
 |----------------------------------|------------------|------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
 | astra::rmw                       | Astra 模块（PUBLIC） | 六个接口、Result/ErrorCode、SerializedMessage、Qos、LogSink、wire_message.idl                                                                                                                           |
-| CycloneDDS::ddsc                 | 第三方（PRIVATE）     | DDS C API（dds_create_participant …）。公开头文件不暴露 DDS 类型，所以它不进导出集；实测安装后的 astraTargets.cmake 里 `astra::rmw_cyclonedds_cpp` 只依赖 `astra::rmw`（`grep -c CycloneDDS` = 0），使用者无需 find_package(CycloneDDS) |
-| CycloneDDS::idlc                 | 构建期工具            | 从唯一 IDL 生成 wire_message.c/.h 到构建目录                                                                                                                                                             |
+| cyclone_dds::cyclone_dds                 | 第三方（PRIVATE）     | DDS C API（dds_create_participant …）。公开头文件不暴露 DDS 类型，所以它不进导出集；实测安装后的 astraTargets.cmake 里 `astra::rmw_cyclonedds_cpp` 只依赖 `astra::rmw`（`grep -c CycloneDDS` = 0），使用者无需 find_package(CycloneDDS) |
+| cyclone_dds::idlc                 | 构建期工具            | 从唯一 IDL 生成 wire_message.c/.h 到构建目录                                                                                                                                                             |
 | Threads::Threads                 | 系统               | std::mutex / std::deque；Cyclone 自身也需要 pthread                                                                                                                                                  |
 | GTest、astra_rmw_contract_testing | 仅测试              | 契约套件（ASTRA_BUILD_TESTS 时）                                                                                                                                                                      |
+| astra::typesupport + astra_idl 生成器 | 仅测试（typed 用例的目标链接） | §3.7 那条闸门的**真实**有界解码器（`TypeSupport<T>::Deserialize()`）与它的 schema 表；只被 typed topic 的测试二进制链接，运行时后端不链接、不 include，导出集里查不到它（§2.3）                                                       |
 
 ### 2.2 依赖方向图
 
 ```text
 astra_rmw_cyclonedds_cpp.so
         ├─> astra::rmw  ──> astra::rcutils
-        └─> libddsc.so (CycloneDDS::ddsc)
-构建期：CycloneDDS::idlc 读 astra_rmw 的 wire_message.idl -> 构建目录/wire_message.{c,h}
+        └─> libddsc.so (cyclone_dds::cyclone_dds)
+构建期：cyclone_dds::idlc 读 astra_rmw 的 wire_message.idl -> 构建目录/wire_message.{c,h}
 ```
 
 ### 2.3 不得依赖 / 不得被依赖
 
 - 不得依赖 astra_logging、astra_rcl、astra_rclcpp、astra_typesupport、protobuf（docs/00 §3 矩阵）。
+- **唯一例外是测试目标**：typed topic 的测试二进制链接 `astra::typesupport`，为的是拿到**真实**的有界解码器
+  （§3.7）——放一个 accept-all 的桩等于把"坏字节被挡住"的用例连同闸门一起拆掉。这依赖不进任何会被安装的
+  目标：插件 `.so` 与 `astra_rmw_cyclonedds_cpp_core` 既不含 astra_typesupport 的头，也不含 astra_idl 的
+  生成头，`astraTargets.cmake` 里 `astra::rmw_cyclonedds_cpp` 仍然只依赖 `astra::rmw`。
 - 不得被 astra_rmw 或任何上层模块 link：只在进程启动时由 rmw::BackendRegistry::LoadLibrary()
   动态加载；上层只认 astra::rmw 接口。
 - 测试目标可以链接本模块的 .so，生产目标不可以反向依赖。
@@ -120,11 +127,14 @@ extern "C" std::uint_least32_t  astra_rmw_backend_abi_version();     // rmw::kBa
 
 | 接口                                        | Cyclone 调用                                                                                                                                      | 说明                                      |
 |-------------------------------------------|-------------------------------------------------------------------------------------------------------------------------------------------------|-----------------------------------------|
-| CreatePublisher(topic,type,hash,qos,&out) | dds_create_topic(p, &astra_dds_WireMessage_desc, dds_name, NULL, NULL)（按 user topic 缓存）+ dds_create_writer(p, topic, qos, NULL)                 | 信封类型固定；dds_name 见 §4.3                  |
-| CreateSubscription(...)                   | 同上 topic（复用缓存）+ dds_create_reader(p, topic, qos, NULL) + dds_create_readcondition(reader, ANY_SAMPLE_STATE\|ANY_VIEW_STATE\|ANY_INSTANCE_STATE) | readcondition 同时用于 waitset 触发与 dds_take |
+| CreatePublisher(topic,type,hash,qos,&out) | dds_create_topic(p, &astra_dds_WireMessage_desc, dds_name, NULL, NULL)（按 user topic 缓存）+ dds_qset_userdata(端点身份) + dds_create_writer(p, topic, qos, NULL)                 | 信封类型固定；dds_name 见 §4.3；端点身份见 §3.5                  |
+| CreateSubscription(...)                   | 同上 topic（复用缓存）+ dds_qset_userdata(端点身份) + dds_create_reader(p, topic, qos, NULL) + dds_create_readcondition(reader, ANY_SAMPLE_STATE\|ANY_VIEW_STATE\|ANY_INSTANCE_STATE) | readcondition 同时用于 waitset 触发与 dds_take |
 | CreateWaitSet(&out)                       | dds_create_waitset(p) + dds_waitset_attach(ws, ws, 0)                                                                                           | 自附着给 Wake() 用（§4.3）                     |
 | CreateGuardCondition(&out)                | dds_create_guardcondition(p)                                                                                                                    |                                         |
-| GetTopicNamesAndTypes(&out)               | —                                                                                                                                               | 进程内登记表（§1.4）                            |
+| GetTopicNamesAndTypes(&out)               | dds_read(四个 builtin reader) → 按端点聚合，DDS 名反解回用户 topic 名                                                                                        | 真实图；§4.3(e)、§3.5                      |
+| CountEndpoints(topic,&counts)             | 同上快照里按 topic 取计数                                                                                                                                 | 不在图里 → 两个 0（不是 kNotFound）             |
+| GetParticipants(&out)                     | dds_read(DCPSPARTICIPANT) → 16 字节 GUID 转 "xxxxxxxx.xxxxxxxx.xxxxxxxx.xxxxxxxx"                                                                | 含自己；§4.3(e)                          |
+| GetEndpointInfo(topic,&out)               | dds_read(DCPSPUBLICATION/DCPSSUBSCRIPTION) → guid + 读写 + USER_DATA 解析出的业务类型/schema                                                             | 业务类型的唯一来源（§3.5）                       |
 | Domain()                                  | —                                                                                                                                               | 创建时保存的字符串（原样返回，例如 "42"）                 |
 
 **Publisher**
@@ -162,13 +172,204 @@ extern "C" std::uint_least32_t  astra_rmw_backend_abi_version();     // rmw::kBa
 ### 3.4 线程安全声明
 
 - 与 astra_rmw 头文件一致：Init/Shutdown/IsInitialized/CreateParticipant 可并发；
-  Participant::Create* 与 GetTopicNamesAndTypes() 可并发；每个 Publisher::Publish、
+  Participant::Create* 与四个图查询（GetTopicNamesAndTypes / CountEndpoints / GetParticipants /
+  GetEndpointInfo）可并发——工具线程查图与业务线程建实体互不排斥；每个 Publisher::Publish、
   Subscription::Take 单线程；WaitSet::Wait 同一对象最多一个线程，Wake 任意线程。
-- 本模块用**一把** ParticipantState::mutex 保护：alive 标志、登记表、DDS 句柄的使用窗口、
-  订阅的待取队列、WaitSet 的注册表。**只有 dds_waitset_wait 的阻塞期不在锁内**（§4.3），
-  因此不存在"持锁阻塞"和锁顺序问题。
+- 本模块用**一把** ParticipantState::mutex 保护：alive 标志、DDS 句柄的使用窗口、
+  DDS topic 缓存、图查询的 builtin reader 与快照、订阅的待取队列、WaitSet 的注册表。
+  **只有 dds_waitset_wait 的阻塞期不在锁内**（§4.3），因此不存在"持锁阻塞"和锁顺序问题。
+- 图查询的读取发生在**调用方线程**上，读的是 builtin reader 的**本地缓存**（发现数据早就
+  由 Cyclone 的接收线程入队了）：不发起网络请求、不阻塞、更不跑在 DDS 线程里，所以它可以
+  在锁内完成，也不会因为并发调用而放大代价（§4.3(e) 的 200 ms 缓存）。
 - LogSink::log **从不**在持有该锁时调用（锁内只决定"要不要报"，出锁后调 sink），
-  满足 log_sink.hpp "不得在持锁时回调"的约束。
+  满足 log_sink.hpp "不得在持锁时回调"的约束：端点身份被截断时的 warning 也是这样出锁后才报（§3.5）。
+
+### 3.5 端点身份——业务类型如何进入 DDS 图
+
+**问题**：线上只有一种 DDS 类型 `astra::dds::WireMessage`（`docs/02` §1/D1），所以
+`DCPSPublication`/`DCPSSUBSCRIPTION`/`DCPSTOPIC` 里每个端点的 `type_name` 都是那个信封类型。
+工具想问"这个 topic 到底跑什么业务类型（哪个 proto、哪个 schema）"，DDS 的发现数据答不上来。
+
+**做法**：本后端在创建每个 writer/reader 时，往它的 **USER_DATA** QoS 里写一行文本
+（标准 DDS QoS 策略，随发现传播，不改线格式、不加 topic、不动 `WireMessage`）：
+
+```text
+astra:type=<业务类型全限定名>;schema=<32 位小写 hex>
+```
+
+- 前缀 `astra:` 是命名空间：别人的 USER_DATA 不解析（`DecodeEndpointIdentity` 对前缀不符的
+  直接返回 false），本模块的 USER_DATA 也不会被别的中间件误解成它的格式。
+- 字段是 `key=value` 以 `;` 分隔；**未知字段忽略**（向后兼容：将来加字段不必升线协议）。
+- `schema` 可省略（调用方没有 schema hash 时）；解析后 `EndpointInfo::schema_hash` 为空。
+- 长度上限 **256 字节**（DDSI-RTPS 对 USER_DATA 参数的推荐上限）。超长时**先整段丢掉 schema**
+  （半个 hash 指向一个不存在的 schema，比没有还坏），仍然超长才截断类型名；
+  两种截断都会让 `CreatePublisher`/`CreateSubscription` 通过 LogSink 报**一条** warning
+  （每个 participant 只报一次，出锁后报），绝不静默丢——用例 `EndpointIdentity.*` 覆盖。
+
+**为什么信封仍然需要它**：信封路径的 DDS 类型不随业务类型变化（D1），所以 DDS 自己报不出业务
+类型，业务类型只能靠端点自己报。**IDL 类型不需要这一套**：§3.6 的 typed topic 用真实 DDS 类型，
+图查询直接读 DDS 的类型名；两条路并存，端点属于哪条路由它自己的类型决定。
+
+**这是工具看到业务类型的唯一来源**（另一条路是偷看信封 payload，本模块不做：后端不解码
+payload，`docs/02` §4）。具体后果：
+
+| 谁写的端点                    | 图查询能看到的 type_name / schema_hash |
+|--------------------------|--------------------------------|
+| 本后端（含另一个进程里的本后端）         | `USER_DATA` 里的业务类型与 schema hash，**完整** |
+| 本后端的旧版本（ABI 1，未写 USER_DATA） | `astra::dds::WireMessage` / 空（如实报告厂商类型名） |
+| 别的中间件、手写 DDS writer      | 同上：`astra::dds::WireMessage` / 空       |
+
+跨进程实测见 §7.2 `astra_rmw_cyclonedds_cpp.cross_process_graph`：observer 进程读到的是
+**另一个进程**给它的 writer/reader 写的 `astra:type=astra.test.cyclonedds_cpp.v1.E2eGraphState;schema=fedcba…`。
+
+### 3.6 typed topic——真实 DDS 类型（D18/D21 的"类型即开关"）
+
+**问题**：§3.5 的信封让一个 topic 上只有一种 DDS 类型，业务类型只能靠端点自己写 USER_DATA
+报出来。IDL 类型有 `dds_topic_descriptor_t`（idlc `-l c` 产物，含 XTypes 元数据），可以让 DDS 自己
+知道"这个 topic 跑什么类型"——这正是 D18 的核心收益：图查询、发现、类型匹配都不再需要兜底。
+
+**开关只有一个：类型支持对象是否提供 `DdsDescriptor()`**（`docs/03-decisions.md` D18/D21，
+没有运行时 flag、没有 per-topic 配置项、没有第二个判定点）：
+
+| 类型支持 | `DdsType::descriptor` | 走哪条路 | topic 的 DDS 类型 |
+|---|---|---|---|
+| `astra::typesupport::TypeSupport<T>`（IDL 类型，生成头里有 `astra_idl_dds_descriptor(const T*)`） | 指向 idlc 描述符 | typed：`dds_create_topic(participant, descriptor, name, …)` | 业务类型全限定名（如 `aos::status::msg::DeviceInfo`） |
+| 旧 protobuf `TypeSupport`（没有该访问器） | `nullptr` | 信封：`dds_create_topic(participant, &astra_dds_WireMessage_desc, …)` | `astra::dds::WireMessage`，行为一行未变 |
+
+`astra::rmw::Participant` 的接口按 ABI 规则冻结（`docs/design/astra_rmw.md` §2），typed 入口因此是
+本后端的**扩展接口**而不是接口模块的改动（`include/astra/rmw_cyclonedds/detail/typed_topic.hpp`）：
+
+    struct DdsType {
+      std::string type_name;
+      const dds_topic_descriptor_t* descriptor{nullptr};
+      PayloadValidator validate;   // 该类型的有界解码器（§3.7）；订阅端可以为空
+    };
+
+    template <typename TypeSupport> DdsType MakeDdsType(const TypeSupport&);   // 类型即开关
+    class TypedParticipant {   // CycloneParticipant 实现；dynamic_cast 到它即可
+      Result CreateTypedPublisher(topic, type, qos, out);
+      Result CreateTypedSubscription(topic, type, qos, capacity, out);
+    };
+
+**描述符从哪来**：`astra_generate_idl_types()` 除了 C++ 类型与 schema 表，还用同一个 `.idl` 跑
+`idlc -l c` 并把 C 代码编进目标；生成头里给出访问器
+`inline const struct dds_topic_descriptor* astra_idl_dds_descriptor(const X*)`，拍平的 C 符号名
+（`aos_status_msg_DeviceInfo_desc`）由**生成器**算出来，使用方从不手写（`docs/design/astra_idl.md`
+§9.4/§9.6）。`TypeSupport<T>::DdsDescriptor()` 就是它的 ADL 转发。
+
+**与信封的关系**（两者在同一进程、同一 participant 内并存，互不影响）：
+
+| 方面 | 信封 | typed |
+|---|---|---|
+| 线上字节 | `WireMessage.payload` = 业务字节 | 该 DDS 类型的样本，由 Cyclone 按协商出的表示编码 |
+| `SerializedMessage::payload` 的含义 | protobuf 二进制 | 用户类型的 **XCDR1** 字节（`TypeSupport<T>::Serialize()` 的产物） |
+| `schema_hash` | 必填，参与丢包判定与 topic 名截断 | 无（IDL 类型没有 schema hash；类型匹配交给 DDS/XTypes，S4 全局替换 schema hash） |
+| topic 名 | `EncodeTopicName(topic, schema_hash, …)` | `EncodeTopicName(topic, type_name, …)`：命名规则不变（工具照旧解码），截断时用类型名做区分后缀 |
+| 端点 USER_DATA | 写业务身份（§3.5） | **不写**：DDS 类型名本身就是业务身份 |
+| 图查询的 `type_name` | USER_DATA → 缺失时回落 `astra::dds::WireMessage` | DDS 类型名（`DCPSPublication`/`DCPSSUBSCRIPTION` 的 `type_name` 字段），无需 USER_DATA 兜底；`GetEndpointInfo` 同样回填 |
+| 一个名字两种类型 | `kAlreadyExists` | `kAlreadyExists`（同一 topic 名不允许两种 DDS 类型，D18 §4"禁止混用"） |
+
+**写/读路径**（`src/typed_codec.cc`）：`dds_write()` 和 `dds_take()` 作用在 idlc 生成的 C 结构体上，
+而 rmw 层携带的是 XCDR1 字节，两者之间用 Cyclone 自己的 CDR 流编解码桥接，**编码版本固定为 1**——
+正是 `astra_typesupport` 与 Cyclone 逐字节对比过的那一版（`docs/design/astra_typesupport.md` §9.4）：
+
+    Publish(bytes)  : dds_stream_read_sample(XCDR1=1, desc) ──► C 样本 ──► dds_write()
+    Take()          : dds_take() ──► C 样本 ──► dds_stream_write_sample(XCDR1=1) ──► bytes
+
+桥接是**表示无关**的：C 样本与编码版本无关，线上用 XCDR1 还是 XCDR2 由 Cyclone 按类型的扩展性自己
+协商，与本模块无关。桥接不按成员名做任何事，没有 per-type 生成代码。
+
+**桥接的自校验**：写入前把字节读进 C 样本、再序列化回来，要求**逐字节等于输入**（尾部多余字节按
+`docs/02` §8 接受）。不相等就返回 `kSerializeFailed`，不把"少了成员"的样本发出去。
+
+**限制（实测于 vendored Cyclone DDS 11.0.1）**：
+
+| 类型形状 | typed 发布 | typed 订阅 |
+|---|---|---|
+| 标量 / `string` / `sequence<T>` / 定长标量数组 / `@optional` | 可（`@optional` 排在嵌套结构体**之前**，见下一行） | 可 |
+| 嵌套结构体 | 可（作为最后一个成员最稳） | 可 |
+| 嵌套结构体**之后**还有 PL（`@optional`）成员 | 桥接拒绝（XCDR1 读侧错位，样本里的 optional 变空） | 可（`dds_take` 走 Cyclone 自己的解码路径，实测全对） |
+| 结构体定长数组（`Inner a[2]`） | 桥接拒绝（XCDR1 读侧不回落该成员） | 可 |
+| `@mutable` / `map` / `union` / `wchar` 等 | 不支持（S1 已拒绝生成，`docs/design/astra_idl.md` §9.7） | — |
+
+拒绝是**安全行为**而不是缺陷：XCDR1 读侧的这些空缺会静默丢成员，桥接宁可报错也不发半条样本
+（用例 `TypedTopicTest.ATypeTheByteBridgeCannotReproduceIsRefused`）。订阅侧不受影响，因为它只依赖
+`dds_take`。**修法**是把桥接换成"按 schema 表把 C 样本 ↔ 字节"的自实现（S6 的自产 cdr ops），
+不属于 S3 的范围。
+
+**在接口模块之外使用**：`TypedParticipant` 与 `DdsType` 在 `detail/` 里、插件 ABI 只导出三个入口
+函数，所以 typed 入口目前只在模块内（及其测试）可用；S4 把上层接过来时需要给插件 ABI 加一个
+typed 入口（那是 `docs/design/astra_rmw.md` 的接口变更，不在本模块里单方面决定）。
+
+**测试**：§7.1 `typed_topic`、§7.2a `cross_process_typed`。两个用例的 fixture
+（`examples/idl/status.idl` 的 `DeviceInfo` 与 `test/idl/typed_topic.idl`）在构建期走**同一套**两个工具：
+`astra_idl_gen`（C++ 类型 + schema 表，即 §3.7 的解码器）与 `idlc -l c`（C 结构体 +
+`dds_topic_descriptor_t`）。断言 `dds_get_type_name()` 与图查询给出的都是业务类型名。
+
+**测试期依赖**：这些测试二进制链接 `astra::typesupport`（仅测试），解码器用真实现；订阅端的半个进程
+（`cross_process_typed_subscriber`）故意只填 `type_name` + `descriptor`、不填 `validate`，证明订阅
+不需要解码器（§3.7）。运行时后端仍然只 `include` schema ABI 头、不链接 `astra_typesupport`。
+
+### 3.7 外部字节的信任边界（typed 写路径）
+
+`Publish(SerializedMessage)` 的 `payload` 是**调用方给的任意字节**：正常情况下来自
+`TypeSupport<T>::Serialize()`，但也可能来自一个有 bug 的调用方、一段手工拼出来的缓冲区，或者一个
+"反序列化后再编码"的中间层。写路径上有两处会把这些字节当结构化数据解释，而它们的信任级别完全不同：
+
+| 层 | 代码 | 对字节做了什么 | 喂坏字节时 |
+|---|---|---|---|
+| ① 有界校验 | `DdsType::validate`（即 `TypeSupport<T>::Deserialize()`），`src/typed_codec.cc` 的 `ReadSample()` 在**接触 Cyclone 的读取器之前**先调它 | 按 schema 表逐成员做**界限算术**：剩余字节是否容得下声明的 `string` 长度、`sequence` 元素个数 × 元素尺寸、`@optional` 成员的参数长度、对齐后的偏移；任何一处超出即 false | false → `kSerializeFailed`，读者根本看不到这些字节 |
+| ② Cyclone 的 CDR 读取器 | `dds_stream_read_sample()` | 从流里读出 `string`/`sequence` 的长度，然后**原样取走那么多字节**（`dds_stream_reuse_string` 的 `memcpy`） | 越界读（ASAN: heap-buffer-overflow）。**它不能直接吃外部字节** |
+
+**① 从哪里来**：`MakeDdsType()` 用 SFINAE 探测类型支持是否同时提供 `message_type` 与
+`Deserialize(const uint8_t*, size_t, T*)`（`detail/typed_topic.hpp` 的 `detail::HasBoundedDecoder`）：
+有就把它包成 `DdsType::validate`，没有就留空。这样"能解"与"合法"不可能漂移——**这些字节本来就是同一个
+类型支持的 `Serialize()` 写出来的**，而校验它们的又是它的 `Deserialize()`。探针是模板，所以模块只读
+类型、不链接 `astra_typesupport`（§2.3）。
+
+**fail-closed**：`CreateTypedPublisher()` 在 `type.validate` 为空时返回 `kInvalidArgument`（message
+提示改用 `astra::typesupport::TypeSupport<T>` 建类型），而不是先收下、等第一次 `Publish()` 再说。写路径
+是整条链路上唯一"外部字节直接进入读侧"的入口，一个没有解码器的类型在这里就是没有闸门。用例
+`TypedTopicTest.ATypedPublisherWithoutABoundedDecoderIsRefused` 是这条 fail-closed 的钉子。
+
+**订阅端为什么不需要**：`Take()` 走 `dds_take()`，Cyclone 在把样本交给读侧之前自己已经
+`dds_stream_normalize()` 过（`dds_serdata_default.c:396`），所以 `CreateTypedSubscription()` 不要求
+解码器、也不拒绝空的 `validate`——跨进程用例的订阅端故意不填它。
+
+**② 为什么不能自己防**：Cyclone 的读侧不是"可容错的解析器"，它假设上游已经校验过；本模块的 typed 写路径
+是唯一绕过那道上游校验的入口，所以闸门必须放在这里（①）。信任边界落在 `ReadSample()` 的那一行上，而不是
+落在"调用方守规矩"上。
+
+**为什么不是 `dds_stream_normalize()`**：它确实是接收侧用的有界校验器（`dds_serdata_default.c:396`），
+但实测（vendored Cyclone DDS 11.0.1）它拒绝**自己 writer** 写出的合法样本：凡是带 `@optional` 成员的
+类型，正当的 XCDR1 参数列表编码在它那里就判失败（参数列表校验与 writer 的输出不一致，具体机制
+to verify）。用它做闸门等于把合法样本一起拒了，因此这一版把它从写路径删除，闸门改成类型支持自己的有界
+解码器。
+
+**失败语义**：坏字节 → `Result{code = kSerializeFailed, message = "astra_rmw_cyclonedds: Publisher::Publish:
+the payload is not XCDR1 of '<类型>': …"}`。选 `kSerializeFailed` 而不是 `kInvalidArgument`：参数本身
+（`type_name`、指针）没有问题，坏的是**字节内容**，与 `docs/02-wire-protocol.md` 里"编码失败"同类。
+创建期的 fail-closed 相反，是 `kInvalidArgument`：出错的是**参数**（类型），不是字节。
+
+**三层防御**（按强度从"判据"到"兜底"）：
+
+1. `DdsType::validate`（`TypeSupport<T>::Deserialize()`）——有界校验，坏字节的**正常**出路：截断的
+   `string` 长度、超大长度字段、空字节流、只有头部的样本、`sequence` 元素个数造假，全部在这一层拒绝。
+   用例 `ATypedWriterRejectsABrokenPayload` 与 `RejectsASequenceLengthBeyondThePayload` 逐条先断言解码器
+   本身拒绝该 payload，再断言 `Publish()` 返回 `kSerializeFailed`，且随后一条合法样本仍能发出。
+2. 零填充的私有读缓冲——读者运行在一份 `payload + 64 + sizeof(C 样本)` 的副本上，且校验通过后
+   `[actual_size, end)` 填零；即使 Cyclone 11.0.1 的读侧在某个类型形状上与 cdr ops 不一致（§3.6 限制），
+   它也读不到分配之外的内存。这一层是内存安全的兜底，不是正确性判据。
+3. 读回自校验（§3.6"桥接的自校验"）——读出来再写回去必须逐字节等于输入前缀，防止"静默丢成员"的样本上线。
+
+**S6 之后这条限制怎么消失**：S6 把桥接换成**自产 cdr ops**（按 schema 表在 C 样本与字节之间双向转换，
+`docs/design/astra_typesupport.md` 的 schema 表是唯一权威），那时三层并成一层——解码器本身就是有界的
+（S2b 已有截断拒绝与用例），Cyclone 的 CDR 读取器不再出现在这条路径上，①处这一行随之删除。
+
+**不受影响的两侧**：订阅侧走 `dds_take()`，Cyclone 在读之前已经 `normalize` 过（`dds_serdata_default.c`），
+本节只修写路径。Fast DDS 侧同样不需要修：它的 typed 写路径只把 `payload` 拷进 Fast DDS 的
+`SerializedPayload_t`（`astra_rmw_fastrtps_cpp/src/schema_topic_data_type.cc` 的 `serialize()`，边界判据是
+`needed > payload->max_size`），全程不做 CDR 解码，坏字节到不了任何"长度驱动"的 `memcpy`。
 
 ## 4. 内部结构
 
@@ -177,10 +378,12 @@ extern "C" std::uint_least32_t  astra_rmw_backend_abi_version();     // rmw::kBa
 | 文件                                                            | 职责                                                          |
 |---------------------------------------------------------------|-------------------------------------------------------------|
 | include/astra/rmw_cyclonedds/detail/dds_error.hpp/.cc         | dds_return_t → 文本 + Result；唯一的错误文本拼装点（kErrorPrefix）         |
-| include/astra/rmw_cyclonedds/detail/topic_naming.hpp/.cc      | user topic → DDS topic（/a/b 变 a__b；>200 字节规则）               |
+| include/astra/rmw_cyclonedds/detail/topic_naming.hpp/.cc      | user topic ↔ DDS topic（/a/b 变 a__b，及反解；>200 字节规则）        |
+| include/astra/rmw_cyclonedds/detail/endpoint_identity.hpp/.cc | 业务类型身份 ↔ USER_DATA 文本（编码/解码/截断，§3.5）                    |
+| include/astra/rmw_cyclonedds/detail/graph_query.hpp/.cc       | 四个 builtin reader、dds_read 读取、GUID 格式化、200 ms 快照（§4.3(e)）     |
 | include/astra/rmw_cyclonedds/detail/qos_mapping.hpp/.cc       | Qos → dds_qos_t*（8 维度）+ reader 的 resource_limits            |
 | include/astra/rmw_cyclonedds/detail/wire_codec.hpp/.cc        | SerializedMessage ↔ astra_dds_WireMessage（分配/释放/校验集中在这里）    |
-| include/astra/rmw_cyclonedds/detail/participant_state.hpp/.cc | 跨实体共享状态：alive、mutex、topic 登记表、DDS topic 缓存、LogSink、"只报一次"集合 |
+| include/astra/rmw_cyclonedds/detail/participant_state.hpp/.cc | 跨实体共享状态：alive、mutex、DDS topic 缓存、图查询快照、LogSink、"只报一次"集合    |
 | include/astra/rmw_cyclonedds/detail/backend.hpp/.cc           | CycloneBackend：epoch 式 Init/Shutdown，participant 登记表        |
 | include/astra/rmw_cyclonedds/detail/participant.hpp/.cc       | CycloneParticipant                                          |
 | include/astra/rmw_cyclonedds/detail/publisher.hpp/.cc         | CyclonePublisher                                            |
@@ -205,6 +408,11 @@ CycloneBackend（进程单例）
             ├─ CycloneWaitSet       waitset 句柄 + registrations_（裸指针 + 双向注销）
             └─ CycloneGuardCondition  guardcondition 句柄
 ```
+
+图查询的 builtin reader 是 participant 的**子实体**，因此它们的删除必须发生在
+`dds_delete(participant)` **之前**：`CycloneParticipant::~CycloneParticipant()` 与
+`CycloneBackend::Shutdown()` 都先调 `GraphQuery::ReleaseLocked()`（幂等），再删 participant。
+只由 `GraphQuery` 的析构去删句柄是不行的——那时 participant 可能已经没了。
 
 DDS 实体创建/销毁顺序（Cyclone 递归删除子实体）：
 
@@ -232,6 +440,19 @@ else:                     dds_name = candidate[0..160) + "__" + schema_hash[0..1
 
 超长时长度 ≤178，尾部带 schema 前 16 字符，保证不同 schema 不撞名。
 user topic 归一化后为空（例如 "/"）→ CreatePublisher/CreateSubscription 返回 kInvalidArgument。
+
+反解（图查询要把 DDS 名报成用户 topic 名）：去掉 `astra__` 前缀，把每个 `__` 换回 `/`，
+补一个前导 `/`。两条边界写进 `topic_naming.hpp`、由 `TopicNaming.Decodes*` 用例断言：
+
+- 结果总是**规范形式**：`vehicle/state` 与 `/vehicle/state` 编码到同一个 DDS 名，都反解成 `/vehicle/state`；
+- 段里本来就有 `__` 的名字、以及编码时被截断的超长名字，反解出来是**稳定唯一但与原文不同**的字符串
+  （编码本身是有损的，这一点在 `docs/02` §3 的规则里就已确定，不是图查询引入的）。
+
+图查询里，`CountEndpoints`/`GetEndpointInfo` 的入参 topic 先做一次"编码再反解"归一化，
+所以调用方写 `vehicle/state` 或 `/vehicle/state` 都能命中同一条图记录。**例外**：超过 200 字节的
+topic 名在编码时会被截断，而截断结果依赖 schema hash（图记录用的是端点创建的 hash），因此
+按这种超长名字查图得到的是"不在图里"（0 计数 / 空 vector）——同一个限制在
+`DecodeTopicName` 的头注释里已写明，属于 `docs/02` §3 的命名规则，而不是图查询的取舍。
 
 **(b) Publish：堆样本，写后立即释放**
 
@@ -301,7 +522,50 @@ Wait(t):
   （实测：set_trigger(ws,true) 后 dds_waitset_wait 立即返回，set_trigger(false) 后重新阻塞）。
 - DDS_INFINITY 用于 timeout_ns < 0；timeout_ns == 0 是轮询。
 
-**(e) QoS 映射（docs/02 §6，集中在 qos_mapping.cc）**
+**(e) 图查询：builtin topic + 200 ms 快照（graph_query.cc）**
+
+```text
+RefreshLocked(participant):                       // 调用方线程，state->mutex 内
+  if (refreshed && now - refreshed_at < 200ms) return Ok      // 缓存命中：一次 CLI 调用只读一次
+  EnsureReadersLocked():                           // 惰性，第一次查询时建
+      for t in {DCPSTOPIC, DCPSPUBLICATION, DCPSSUBSCRIPTION, DCPSPARTICIPANT}:
+          r = dds_create_reader(participant, t, NULL, NULL)   // 默认 QoS：Cyclone 禁止给 builtin reader 设 limits
+          失败 -> 删掉已建的 -> kBackendFailure "astra_rmw_cyclonedds: dds_create_reader: the builtin reader
+                  for <NAME> could not be created (<RETCODE>)"
+  for reader in {PUBLICATION, SUBSCRIPTION}:       // 端点：is_publisher 由来源 reader 决定
+      loop: buf[16]={NULL}; n = dds_read(reader, buf, si, 16, 16)
+            n < 0 -> kBackendFailure（指名 builtin topic）
+            for 每个样本:
+               !(valid_data && instance_state == ALIVE) -> 跳过      // 见下"处置"
+               topic_name 反解失败（不是 astra__ 命名空间）-> 跳过     // builtin topic 自己、别人的 peer
+               guid = FormatGuid(endpoint->key); type/schema = 解码 endpoint->qos 的 USER_DATA
+            dds_return_loan(reader, buf, n)          // dds_read 给的是 loan（buf[0]==NULL 时）-> 必须归还
+  DCPSTOPIC / DCPSPARTICIPANT 同理（topic 类型名用作类型名兜底；participant 只取 guid）
+  BuildTopics(): 按用户 topic 名聚合端点 -> counts、type_name（端点身份 > 端点 DDS 类型名 > DCPSTOPIC 类型名）
+  refreshed_at = now
+```
+
+**为什么成员资格来自端点而不是 DCPSTOPIC（实测，Cyclone 11.0.1）**：topic 实例被处置后，
+DCPSTOPIC 的 reader 里同时留着一个 `valid_data=1, instance_state=NOT_ALIVE_DISPOSED` 的样本和
+一个 `valid_data=0` 的样本——只看 `valid_data` 会让一个早已删掉的 topic 永远留在图里。端点实例
+同样成对出现，但**实例状态**会同时更新，所以过滤条件是
+`valid_data && instance_state == DDS_ALIVE_INSTANCE_STATE`；`GraphQuery.Forgets…` 与
+`DiscoverySemantics.ForgetsTopicsOfADestroyedParticipant` 断言了 2 s 内的消失。
+
+**三个容易踩的坑（都已在代码里注释）**：
+
+1. `dds_read` 在现代 Cyclone 里返回的是**loan**（`buf[0]==NULL` 时）：样本是这个 reader 的
+   loan pool 的，不是调用方的 `malloc`。归还是 `dds_return_loan(reader, buf, n)`；
+   `dds_builtintopic_free_*(…)` 只适用于 `dds_get_matched_*_data` 那种"新分配的单个样本"，
+   用它去放 read 出来的样本会 `free(): invalid pointer`（实测直接 abort）；
+   `dds_sample_free` 需要 CDR 类型描述符，对 builtin 样本同样不适用。
+2. 读之前 `buf` 必须全 NULL：非 NULL 的首项会让 `dds_read` 把它当"要归还的 loan"处理。
+3. 读循环要读满一批再判断是否读完（`n == 16` 继续），否则节点多了只看到前 16 个。
+
+**线程与阻塞**：读取是本地缓存读（发现数据由 Cyclone 接收线程入队），不发起网络请求、不注册
+listener，因此**没有 DDS 回调线程上的用户代码**（§3.4）。工具线程与应用线程可以并发查图。
+
+**(f) QoS 映射（docs/02 §6，集中在 qos_mapping.cc）**
 | Qos 维度 | Cyclone 设置 | 单测断言 |
 |---|---|---|
 | reliability | dds_qset_reliability(kind, 100ms) | dds_qget_reliability |
@@ -324,7 +588,17 @@ slots = max(capacity, keep_last ? depth : 1)（Cyclone 要求 max_samples_per_in
 astra_rmw_cyclonedds: dds_create_writer failed: OUT_OF_RESOURCES。
 <dds 错误名> 由 dds_err_str() 与枚举名生成（dds_error.hpp 唯一实现），<where> 用真实 API 名
 （dds_create_participant / dds_create_topic / dds_create_writer / dds_create_reader /
-dds_write / dds_take / dds_waitset_wait），便于 grep 定位。
+dds_write / dds_take / dds_waitset_wait / dds_read / dds_return_loan / dds_qset_userdata），便于 grep 定位。
+
+图查询与端点身份特有的错误文本（全部经 `LocalFailure`，"astra_rmw_cyclonedds: <where>: <detail>"）：
+
+| 场景                     | 文本要点                                                                              |
+|------------------------|-----------------------------------------------------------------------------------|
+| builtin reader 建不出来     | `dds_create_reader: the builtin reader for DCPSTOPIC could not be created (UNSUPPORTED)`（指名哪个 builtin topic） |
+| 读 builtin 数据失败         | `dds_read: reading DCPSPUBLICATION failed (…)`                                      |
+| 归还 loan 失败             | `dds_return_loan failed: …`                                                        |
+| topic 名不可用（空/无段）       | `Participant::CountEndpoints: the topic name must not be empty` / `… names no topic of this wire protocol`（只一个模块前缀，不嵌套） |
+| 端点身份超长被截断              | 一条 LogSink warning（每个 participant 一次）：`the endpoint identity of '<type>' exceeds 256 bytes of DDS USER_DATA and was truncated; …` |
 
 ### 5.2 边界矩阵
 
@@ -339,13 +613,22 @@ dds_write / dds_take / dds_waitset_wait），便于 grep 定位。
 | 已销毁 participant 的实体 | 可失败方法 → kNotInitialized；const 访问器返回创建时的副本；析构安全（契约用例 h）                                                                                                                                                      |
 | domain 不存在          | DDS 域隐式存在，不报错。domain 字符串非法（非十进制、负、> INT32_MAX）→ Init 返回 kInvalidArgument；dds_create_participant 失败（越界/资源）→ kBackendFailure                                                                                  |
 | 1MB payload         | 正常收发（实测：dds_write 分片、dds_take 重组；ASAN 无泄漏）                                                                                                                                                                  |
-| 空 payload           | 合法：_length=0、_buffer=NULL、_release=true；往返后仍为 0 字节                                                                                                                                                          |
+| 空 payload           | 信封路径：合法（_length=0、_buffer=NULL、_release=true，往返后仍为 0 字节）。typed 路径：不是该类型的样本 → `kSerializeFailed`（§3.7）                                                                                     |
+| typed 的坏 payload    | 截断的 string 长度前缀、超大长度字段、空字节流、只有头部 → 有界校验拒绝 → `kSerializeFailed`，进程不崩（§3.7；用例 `ATypedWriterRejectsABrokenPayload`）                                                                               |
+| typed 的 sequence 长度造假 | 元素个数 × 元素尺寸 超出剩余字节即拒绝 → `kSerializeFailed`，既不分配也不读（用例 `RejectsASequenceLengthBeyondThePayload`）                                                                                                  |
 | 非 ASCII type_name   | char* 原样透传（UTF-8 字节序列），不截断、不转码                                                                                                                                                                              |
 | 版本不匹配               | version_major != 1 → 丢弃 + 计数 + 每 topic 一次告警；version_minor 更高 → 按已知字段解析并接收（docs/02 §8）                                                                                                                       |
 | 写入时 history 满       | max_blocking_time = 100ms；dds_write 返回 DDS_RETCODE_TIMEOUT → kTimeout（不是 kBackendFailure），调用方可见                                                                                                             |
 | capacity 极大         | 夹到 max(depth, min(capacity, INT32_MAX))，不溢出                                                                                                                                                                 |
 | 分配失败                | kSerializeFailed / kBackendFailure + message；Create* 失败不留 topic/writer                                                                                                                                      |
 | 未安装 LogSink         | 完全静默；Result 仍可定位                                                                                                                                                                                            |
+| 图查询：participant 已销毁   | 四个查询全部 → kNotInitialized（锁内先看 alive，再碰 builtin reader）                                                                                                                                                          |
+| 图查询：后端没跑过任何查询     | builtin reader 在第一次查询时创建；在此之前 participant 上没有任何额外 DDS 实体                                                                                                                                                     |
+| 图查询：topic 不在图里       | CountEndpoints → 0/0；GetEndpointInfo → 空 vector；都不是 kNotFound                                                                                                                                                    |
+| 图查询：另一个进程的端点      | 与同进程完全一致（builtin topic 本来就是这么工作的）；跨进程验收见 §7.2                                                                                                                                                 |
+| 图查询：peer 没有端点身份     | type_name = astra::dds::WireMessage（DDS 侧类型名）、schema 空；EndpointInfo.type_name 空                                                                                                                                 |
+| 图查询：缓存窗口内          | 快照 ≤200 ms；用例 `GraphQuery.ReusesTheSnapshotWithinTheCacheTtl` 断言"TTL 内新增的端点不出现、TTL 后出现"                                                              |
+| 端点身份超长            | 先丢 schema，再截类型名；一条 warning；图里如实显示截断后的类型名                                                                                                                                                                  |
 
 ### 5.3 幂等性
 
@@ -397,12 +680,25 @@ SHARED 插件 + core 静态库（单测复用）+ 契约套件实例化 + 插件
 |                     | RejectsMalformedWireMessage                                                                                           | type_name/schema_hash 为 NULL、_length>0 且 _buffer==NULL、_length>_maximum → kDeserializeFailed 且不填 out                                           |
 |                     | RejectsNullOutputs / FreesEverythingItAllocated                                                                       | null 输出 → kInvalidArgument；0/1/4096/1MB 四种尺寸全部释放（ASAN 证据）                                                                                      |
 | dds_round_trip      | WritesAndTakesAnEmptyPayload / WritesAndTakesOneMegabyte                                                              | 真实 DDS 通路（dds_write → dds_take）字节一致，含空 payload 与 1MB                                                                                           |
+| typed_topic         | TheDescriptorNamesTheBusinessType                                                         | idlc 描述符建 topic 后 `dds_get_type_name()` 等于 `astra::rmw_test::typed::Report`（不是 `astra::dds::WireMessage`），且等于描述符的 `m_typename` |
+|                     | TheTypeSupportDecidesTheWirePath / ATypeTheByteBridgeCannotReproduceIsRefused              | `MakeDdsType()`：有 `DdsDescriptor()` 得到描述符（有 `Deserialize()` 时同时填上 `validate`），没有的得到 `nullptr`；`nullptr` 描述符调 typed 入口 → `kInvalidArgument`；桥接回放不了的类型被拒绝而不是丢成员（该 payload 先被断言能被解码器接受，所以拒绝来自桥接自身） |
+|                     | ATypedPublisherWithoutABoundedDecoderIsRefused                                            | 有 `DdsDescriptor()` 但没有 `Deserialize()` 的类型：`MakeDdsType()` 的 `validate` 为空 → `CreateTypedPublisher` 返回 `kInvalidArgument`（fail-closed，§3.7）；同一类型仍可建订阅（`Take()` 不经过 CDR 读取器） |
+|                     | RoundTripsEveryFieldOfARealDdsType / AnAbsentOptionalMemberStaysAbsent                    | typed 同进程收发：`sequence<float>`、嵌套结构体、`@optional`（存在/缺失）逐字段相等，且收到的字节与发出的 XCDR1 字节完全相同 |
+|                     | TheGraphNamesTheBusinessTypeWithoutAnEndpointIdentity / TypedAndEnvelopeTopicsCoexist     | typed topic 的图查询 `type_name` = 业务类型名、schema 为空（端点无 USER_DATA）；同一 participant 上信封 topic 仍报业务身份 + schema hash |
+|                     | OneTopicNameCannotCarryTwoTypes / ATypedWriterRefusesAnotherTypeName / ATypedWriterRejectsABrokenPayload / RejectsASequenceLengthBeyondThePayload | 同名不同 DDS 类型 → `kAlreadyExists`；typed 发布只认自己的类型名；坏字节（截断长度前缀、2 GiB 长度字段、空流、只有头部、`sequence<float>` 元素个数造假）每例先断言类型的有界解码器本身拒绝它、再断言 `Publish()` 返回 `kSerializeFailed`，且随后一条合法样本仍能发出（进程与 writer 都没被破坏，§3.7） |
 |                     | KeepsTheEnvelopeIdentityAcrossTheWire                                                                                 | flags/type_name/schema_hash 过线后不变                                                                                                              |
-| schema_guard        | DropsForeignSchemaHashAndReportsOnce                                                                                  | 3 条错误 schema 样本：Take 全 Ok 且 taken=false、计数==3、LogSink 只收到 1 条 warning（severity 2）                                                              |
+| schema_guard        | DropsForeignSchemaHashAndReportsOnce                                                                                  | 3 条错误 schema 样本：Take 全 Ok 且 taken=false、计数==3、LogSink 只收到 1 条 warning（level 2）                                                              |
 |                     | DropsForeignTypeName / DropsForeignVersionMajor                                                                       | 各自的计数与一次性告警（版本用例由原始 DDS writer 写入 version 7 的样本）                                                                                               |
 |                     | HasNoWarningsForAHealthySubscription                                                                                  | 正常样本不产生任何告警与计数                                                                                                                                 |
 |                     | RejectsNullTakeArguments                                                                                              | Take 的三个输出指针为 null → kInvalidArgument                                                                                                          |
 | discovery_semantics | ReportsOnlyTopicsThisParticipantCreated                                                                               | 本 participant 的 topic 在列表且带回 type_name/schema_hash；输出先清空；另一 participant 的 topic **不在**（§1.4 语义边界）；nullptr → kInvalidArgument；逆序销毁后 Shutdown 幂等 |
+| endpoint_identity   | EncodesTheDocumentedShape / OmitsASchemaHashItDoesNotHave / DecodesWhatItEncoded / RejectsForeignUserData              |
+|                     | ToleratesFieldsItDoesNotKnow / DropsTheSchemaBeforeCuttingTheTypeName / CutsTheTypeNameWhenEvenThatDoesNotFit            |
+|                     | WritesAndReadsTheUserDataOfAQos / RejectsAnInvalidQosOrTypeName                                                        |
+| graph_query         | FormatsADdsGuidAsFourHexGroups / ReportsTopicsEndpointsAndParticipantsOfTheDomain                                       |
+|                     | ForgetsDestroyedEndpointsAndParticipants / FallsBackToTheEnvelopeTypeForAPeerWithoutIdentity                           |
+|                     | ReusesTheSnapshotWithinTheCacheTtl / SurvivesConcurrentQueries                                                          |
+|                     | RejectsInvalidArgumentsAndReportsDestroyedParticipants                                                                  |
 | lifecycle           | DestroyingTheParticipantWakesABlockedWait                                                                             | 另一线程阻塞在 Wait(-1)，销毁 participant → 返回 kNotInitialized（locatable message）、ready 0，不挂死不崩溃                                                         |
 |                     | ShutdownDuringTrafficStaysSafe                                                                                        | Shutdown 与 Publish/Take 并发：只允许出现 kNotInitialized，不得出现别的错误类别或崩溃                                                                                 |
 |                     | ReinitialisationStartsANewEpoch                                                                                       | Shutdown 后旧实体一律 kNotInitialized；再次 Init 后新 participant 能正常收发                                                                                   |
@@ -424,6 +720,23 @@ SHARED 插件 + core 静态库（单测复用）+ 契约套件实例化 + 插件
   等匹配是跨进程用例的正确定性写法，而不是把测试改成跳过。
 - 订阅端用 WaitSet::Wait(100ms) + Take 拉取，不用固定 sleep。
 
+### 7.2a 跨进程 typed topic（astra_rmw_cyclonedds_cpp.cross_process_typed）
+两个进程、一个专用 DDS domain、一条 `examples/idl/status.idl` 的真实 DDS 类型
+`aos::status::msg::DeviceInfo`：subscriber 进程先起（typed reader），publisher 进程等
+`MatchedSubscriptions() > 0` 再发 5 条 XCDR1 字节；subscriber 逐字段校验（`sequence<float>` 的 3 个
+元素、4 个字符串、8 个标量）并按 `temperature_c` 辨认每一条，缺一条或任一处不符即非 0 退出。两侧都
+打印收到的业务类型名与字节数，是「跨进程 typed 收发成立」的直接证据。
+
+两侧的 `DdsType` 故意不一样：publisher 用 `MakeDdsType(astra::typesupport::TypeSupport<DeviceInfo>())`
+——带 §3.7 的真实有界解码器，它写的每一条字节都要先过这道闸门；subscriber 只填 `type_name` +
+`descriptor`（来自 idlc 描述符），`validate` 为空，因为 `Take()` 不经过 CDR 读取器。这既是依赖方向的
+证据（`astra_typesupport` 只被测试的写侧链接），也是"订阅不需要解码器"的证据。
+
+### 7.2b 跨进程图查询（astra_rmw_cyclonedds_cpp.cross_process_graph）
+host 进程建一个 writer 与一个 reader，observer 进程只有 participant；observer 从 DDS 发现里读到
+topic、端点计数与端点身份（§3.5、§4.3 (e)），证明图查询是跨进程成立的，而不是只在同进程里自洽。
+脚本 `test/run_cross_process_graph.sh`。
+
 ### 7.3 依赖与 mock
 
 - 契约与单元测试都打**真实的 Cyclone DDS**（无 mock）：这是"唯一一个落到真实 DDS 的模块"，
@@ -432,9 +745,16 @@ SHARED 插件 + core 静态库（单测复用）+ 契约套件实例化 + 插件
 
 ### 7.4 Sanitizer
 
--fsanitize=address,undefined -fno-omit-frame-pointer 下本模块全部 10 个 CTest 全绿（detect_leaks=1），
+-fsanitize=address,undefined -fno-omit-frame-pointer 下本模块全部 15 个 CTest 全绿（detect_leaks=1），
 重点覆盖：1MB payload 的 _release 释放路径、LoadLibrary 到 UnloadAll 的 .so 生命周期、
 跨进程两个进程各自的 ASAN 报告。
+
+**外部字节的信任边界（§3.7）**：`TypedTopicTest.ATypedWriterRejectsABrokenPayload`、
+`TypedTopicTest.RejectsASequenceLengthBeyondThePayload` 与
+`TypedTopicTest.ATypedPublisherWithoutABoundedDecoderIsRefused` 是这条边界唯一的机器判据——在加有界校验
+之前，单是 `{0x7f, 0x00, 0x00}` 就足以让 ASAN 在 `dds_stream_reuse_string` 里报 heap-buffer-overflow
+（`dds_stream_read_sample` ← `TypedCodec::ReadSample` ← `CyclonePublisher::Publish`）。这几个用例必须在
+ASAN+UBSAN 下全绿，而不是"能跑"：它们断言的是"返回错误码且进程不崩"，ASAN 报告本身就是失败。
 
 ## 8. 验收标准
 
@@ -442,25 +762,34 @@ SHARED 插件 + core 静态库（单测复用）+ 契约套件实例化 + 插件
 
 | # | 判据                                                                                                 |
 |---|----------------------------------------------------------------------------------------------------|
-| 1 | cmake -S . -B build-cy -G Ninja -DASTRA_ONLY="astra_rcutils;astra_rmw;astra_rmw_cyclonedds_cpp" 成功 |
-| 2 | 构建零警告（-Wall -Wextra -Wpedantic，grep -c 'warning:' == 0；生成的 C 代码按第三方处理）                             |
-| 3 | ctest --test-dir build-cy --output-on-failure 全绿（本模块 10 个测试：9 个单测/契约 + 1 个跨进程，含 11 个契约用例）          |
-| 4 | ASAN+UBSAN 同一批测试全绿                                                                                 |
+| 1 | cmake -S . -B build-cy -G Ninja -DASTRA_ONLY="astra_cyclonedds;astra_rcutils;astra_idl;astra_typesupport;astra_rmw;astra_rmw_cyclonedds_cpp" 成功 |
+| 2 | 构建零警告（-Wall -Wextra -Wpedantic，grep -c 'warning:' == 0；idlc 生成的 C 代码按第三方处理）                             |
+| 3 | ctest --test-dir build-cy --output-on-failure 全绿（本模块 15 个 CTest：11 个进程内单测/契约 + `typed_topic` + 3 个跨进程，含 11 个契约用例）          |
+| 4 | ASAN+UBSAN 同一批测试全绿，零 ASAN 报告（重点是 §3.7 的 `typed_topic` 与 `cross_process_typed`）                       |
 | 5 | nm -D libastra_rmw_cyclonedds_cpp.so 三个符号齐全                                                        |
 | 6 | grep -rnE 'printf\|fprintf\|std::cerr\|std::cout' src/ 为空                                          |
 | 7 | 本文件 8 节齐全，§3.3 与实现符号逐一对应                                                                           |
 
+
+- **typed topic**：`dds_get_type_name()` 是 IDL 全限定名；同进程与跨进程逐字段一致；typed topic 的
+  图查询 `type_name` 就是业务类型名（端点无 USER_DATA）；信封路径的 11 个契约用例与图查询用例不变。
+- **信任边界（§3.7）**：五个坏 payload（截断 `string` 长度、超大长度字段、空字节流、只有头部、
+  `sequence<float>` 元素个数造假）逐例被类型的有界解码器拒绝；没有解码器的类型在建 writer 时就被拒
+  （fail-closed）；以上全部在 ASAN+UBSAN 下零报告。
 ### 8.2 Reviewer 可直接执行的命令
 
 ```bash
 cd /home/waytous/workspace/astra
 
 # 1) 配置 + 构建 + 零警告
-cmake -S . -B build-cy -G Ninja -DASTRA_ONLY="astra_rcutils;astra_rmw;astra_rmw_cyclonedds_cpp"
+#    astra_idl 与 astra_typesupport 在这里是必需项：typed topic 的测试要用 astra_idl_gen 生成 C++ 类型与
+#    schema 表，并从 astra_typesupport 取真实的有界解码器（仅测试期链接；插件与 core 不链接它）
+cmake -S . -B build-cy -G Ninja \
+  -DASTRA_ONLY="astra_cyclonedds;astra_rcutils;astra_idl;astra_typesupport;astra_rmw;astra_rmw_cyclonedds_cpp"
 cmake --build build-cy 2>&1 | tee /tmp/cy_build.log | tail -3
 grep -c 'warning:' /tmp/cy_build.log                 # 期望 0
 
-# 2) 全套测试（单元 + 契约 11 例 + 插件加载 + 跨进程）
+# 2) 全套测试（单元 + 契约 11 例 + 插件加载 + typed + 跨进程）
 ctest --test-dir build-cy --output-on-failure
 
 # 3) 契约用例数（期望 11）
@@ -474,17 +803,26 @@ nm -D --defined-only build-cy/astra_rmw_cyclonedds_cpp/libastra_rmw_cyclonedds_c
 # 5) 不打印（期望空）
 grep -rnE 'printf|fprintf|std::cerr|std::cout' astra_rmw_cyclonedds_cpp/src
 
-# 6) 源码树里没有第二份 IDL / 生成物（期望空）
-find astra_rmw_cyclonedds_cpp -name '*.idl' -o -name 'wire_message.*'
+# 6) 源码树里没有第二份 wire IDL / 生成物（期望空；test/idl 是 typed 用例的输入，不是第二份 wire IDL）
+find astra_rmw_cyclonedds_cpp/src astra_rmw_cyclonedds_cpp/include -name '*.idl' -o -name 'wire_message.*'
 
 # 7) ASAN + UBSAN
-cmake -S . -B build-cy-asan -G Ninja -DASTRA_ONLY="astra_rcutils;astra_rmw;astra_rmw_cyclonedds_cpp" \
-  -DCMAKE_BUILD_TYPE=Debug \
+#    RelWithDebInfo：vendored Cyclone 的 Debug 构建开着 assert()，best-effort + transient-local 的
+#    契约用例会撞上它的 ddsi_add_heartbeat 断言（库自身的问题，与本模块无关），ASAN 构建不背这个噪声。
+cmake -S . -B build-cy-asan -G Ninja \
+  -DASTRA_ONLY="astra_cyclonedds;astra_rcutils;astra_idl;astra_typesupport;astra_rmw;astra_rmw_cyclonedds_cpp" \
+  -DCMAKE_BUILD_TYPE=RelWithDebInfo \
   -DCMAKE_C_FLAGS='-fsanitize=address,undefined -fno-omit-frame-pointer -g' \
-  -DCMAKE_CXX_FLAGS='-fsanitize=address,undefined -fno-omit-frame-pointer -g'
+  -DCMAKE_CXX_FLAGS='-fsanitize=address,undefined -fno-omit-frame-pointer -g' \
+  -DCMAKE_EXE_LINKER_FLAGS='-fsanitize=address,undefined' \
+  -DCMAKE_SHARED_LINKER_FLAGS='-fsanitize=address,undefined'
 cmake --build build-cy-asan
 ASAN_OPTIONS=detect_leaks=1 UBSAN_OPTIONS=print_stacktrace=1:halt_on_error=1 \
   ctest --test-dir build-cy-asan --output-on-failure
+
+# 7b) 信任边界（§3.7）单独跑：两个 typed 用例必须全绿且零 ASAN 报告
+ASAN_OPTIONS=detect_leaks=1 UBSAN_OPTIONS=print_stacktrace=1:halt_on_error=1 \
+  ctest --test-dir build-cy-asan -R 'typed_topic|cross_process_typed' -V
 
 # 8) 跨进程用例单独跑（打印两端输出）
 ctest --test-dir build-cy -R cross_process -V

@@ -81,10 +81,10 @@ namespace astra
                     return std::string(value);
                 }
 
-                inline void LogToStderr(void* user_data, int severity, const char* message)
+                inline void LogToStderr(void* user_data, int level, const char* message)
                 {
                     static_cast<void>(user_data);
-                    std::fprintf(stderr, "[log severity %d] %s\n", severity, message == nullptr ? "" : message);
+                    std::fprintf(stderr, "[log level %d] %s\n", level, message == nullptr ? "" : message);
                     std::fflush(stderr);
                 }
 

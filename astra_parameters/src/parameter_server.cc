@@ -36,7 +36,7 @@
 #include "astra/parameters/detail/parameter_file.hpp"
 #include "astra/rclcpp/exceptions.hpp"
 #include "astra/rclcpp/qos.hpp"
-#include "parameter_events.pb.h"
+#include "astra_parameters_v1_ParameterEvent.hpp"
 
 namespace astra
 {
@@ -215,58 +215,60 @@ namespace astra
                 }
             }
 
-            /// The proto mapping of one value: a scalar fills the one-element array of its kind.
-            v1::ParameterValue MakeProtoValue(const ParameterValue& value)
+            /// The wire mapping of one value: a scalar fills the one-element sequence of its
+            /// kind. bool_values is sequence<boolean>, so a bool is stored as itself and CDR
+            /// writes it as one octet (docs/design/astra_parameters.md §3.5.1).
+            v1::ParameterValue MakeEventValue(const ParameterValue& value)
             {
-                v1::ParameterValue proto;
+                v1::ParameterValue event;
                 switch (value.type())
                 {
                 case ParameterType::kBool:
-                    proto.set_type(v1::PARAMETER_TYPE_BOOL);
-                    proto.add_bool_values(value.as_bool());
+                    event.type = v1::ParameterType::PARAMETER_TYPE_BOOL;
+                    event.bool_values.push_back(value.as_bool());
                     break;
                 case ParameterType::kInt64:
-                    proto.set_type(v1::PARAMETER_TYPE_INT64);
-                    proto.add_int64_values(value.as_int64());
+                    event.type = v1::ParameterType::PARAMETER_TYPE_INT64;
+                    event.int64_values.push_back(value.as_int64());
                     break;
                 case ParameterType::kDouble:
-                    proto.set_type(v1::PARAMETER_TYPE_DOUBLE);
-                    proto.add_double_values(value.as_double());
+                    event.type = v1::ParameterType::PARAMETER_TYPE_DOUBLE;
+                    event.double_values.push_back(value.as_double());
                     break;
                 case ParameterType::kString:
-                    proto.set_type(v1::PARAMETER_TYPE_STRING);
-                    proto.add_string_values(value.as_string());
+                    event.type = v1::ParameterType::PARAMETER_TYPE_STRING;
+                    event.string_values.push_back(value.as_string());
                     break;
                 case ParameterType::kBoolArray:
-                    proto.set_type(v1::PARAMETER_TYPE_BOOL_ARRAY);
+                    event.type = v1::ParameterType::PARAMETER_TYPE_BOOL_ARRAY;
                     for (const bool item : value.as_bool_array())
                     {
-                        proto.add_bool_values(item);
+                        event.bool_values.push_back(item);
                     }
                     break;
                 case ParameterType::kInt64Array:
-                    proto.set_type(v1::PARAMETER_TYPE_INT64_ARRAY);
+                    event.type = v1::ParameterType::PARAMETER_TYPE_INT64_ARRAY;
                     for (const std::int64_t item : value.as_int64_array())
                     {
-                        proto.add_int64_values(item);
+                        event.int64_values.push_back(item);
                     }
                     break;
                 case ParameterType::kDoubleArray:
-                    proto.set_type(v1::PARAMETER_TYPE_DOUBLE_ARRAY);
+                    event.type = v1::ParameterType::PARAMETER_TYPE_DOUBLE_ARRAY;
                     for (const double item : value.as_double_array())
                     {
-                        proto.add_double_values(item);
+                        event.double_values.push_back(item);
                     }
                     break;
                 case ParameterType::kStringArray:
-                    proto.set_type(v1::PARAMETER_TYPE_STRING_ARRAY);
+                    event.type = v1::ParameterType::PARAMETER_TYPE_STRING_ARRAY;
                     for (const std::string& item : value.as_string_array())
                     {
-                        proto.add_string_values(item);
+                        event.string_values.push_back(item);
                     }
                     break;
                 }
-                return proto;
+                return event;
             }
 
             /// A failed event publication is a warning, never a rollback: the parameter did
@@ -274,7 +276,7 @@ namespace astra
             void LogEventFailure(const std::string& message)
             {
                 astra::logging::LogRecord record;
-                record.severity = astra::logging::Severity::Warn;
+                record.kind = astra::logging::Kind::Warn;
                 record.logger_name = "astra.parameters";
                 record.file = __FILE__;
                 record.line = __LINE__;
@@ -312,9 +314,10 @@ namespace astra
                         parameters_.emplace(name, std::move(entry));
                     }
                     v1::ParameterEvent event;
-                    v1::NewParameter* item = event.add_new_parameters();
-                    item->set_name(name);
-                    *item->mutable_value() = MakeProtoValue(default_value);
+                    v1::NewParameter item;
+                    item.name = name;
+                    item.value = MakeEventValue(default_value);
+                    event.new_parameters.push_back(std::move(item));
                     Publish(event);
                 }
                 return default_value;
@@ -359,9 +362,10 @@ namespace astra
                     v1::ParameterEvent event;
                     for (const auto& item : changed)
                     {
-                        v1::ChangedParameter* entry = event.add_changed_parameters();
-                        entry->set_name(item.first);
-                        *entry->mutable_value() = MakeProtoValue(item.second);
+                        v1::ChangedParameter entry;
+                        entry.name = item.first;
+                        entry.value = MakeEventValue(item.second);
+                        event.changed_parameters.push_back(std::move(entry));
                     }
                     Publish(event);
                 }
@@ -405,8 +409,9 @@ namespace astra
                     }
                 }
                 v1::ParameterEvent event;
-                v1::DeletedParameter* item = event.add_deleted_parameters();
-                item->set_name(name);
+                v1::DeletedParameter item;
+                item.name = name;
+                event.deleted_parameters.push_back(std::move(item));
                 Publish(event);
                 return true;
             }
@@ -513,9 +518,10 @@ namespace astra
                     v1::ParameterEvent event;
                     for (const auto& item : changed)
                     {
-                        v1::ChangedParameter* entry = event.add_changed_parameters();
-                        entry->set_name(item.first);
-                        *entry->mutable_value() = MakeProtoValue(item.second);
+                        v1::ChangedParameter entry;
+                        entry.name = item.first;
+                        entry.value = MakeEventValue(item.second);
+                        event.changed_parameters.push_back(std::move(entry));
                     }
                     Publish(event);
                 }

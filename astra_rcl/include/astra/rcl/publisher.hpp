@@ -78,6 +78,32 @@ ASTRA_RCL_EXPORT astra_rcl_ret_t astra_rcl_publisher_init(astra_rcl_publisher_t*
 /// the publish; the error state carries the astra_rmw code and message).
 ASTRA_RCL_EXPORT astra_rcl_ret_t astra_rcl_publish(astra_rcl_publisher_t* publisher, const void* message);
 
+/// Publish bytes that are already serialized, stamped with the publisher's own type
+/// identity.
+///
+/// The writer side of astra_rcl_take_serialized() (sample.hpp): a caller that owns no
+/// compiled message type — a Python binding, a diagnostic tool, a replay file — encodes
+/// the payload itself and hands the bytes over. The type guard is not bypassed: the
+/// envelope carries the type_name and schema_hash the publisher was created with, so a
+/// subscription of another identity drops the sample exactly as it drops a serialized
+/// message, and a code path that can call this function can only ever produce bytes of
+/// the type its own publisher declares (docs/design/astra_rcl.md §3.6).
+///
+/// The budget is not checked here beyond the obvious: rcl does not know the type's
+/// layout, so the bytes are handed to the transport unchanged. It is the caller's
+/// contract to pass a valid encoding of the publisher's type.
+///
+/// @param bytes  payload, may be null only when @p size is 0 (a valid empty message)
+/// @param size   payload length in bytes
+///
+/// Errors: ASTRA_RCL_RET_INVALID_ARGUMENT (null publisher, or a null @p bytes with a
+/// non-zero @p size), ASTRA_RCL_RET_NOT_INITIALIZED, ASTRA_RCL_RET_BAD_ALLOC,
+/// ASTRA_RCL_RET_QOS_INCOMPATIBLE, ASTRA_RCL_RET_ERROR (backend refused the publish;
+/// the error state carries the astra_rmw code and message). Nothing is sent on any
+/// failure.
+ASTRA_RCL_EXPORT astra_rcl_ret_t astra_rcl_publish_serialized(astra_rcl_publisher_t* publisher,
+                                                             const void* bytes, size_t size);
+
 /// Finish the publisher and release the underlying writer. Idempotent; a
 /// publisher already finished by astra_rcl_node_fini() is a no-op.
 ///

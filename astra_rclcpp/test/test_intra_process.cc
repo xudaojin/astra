@@ -33,7 +33,8 @@
 #include <utility>
 #include <vector>
 
-#include "rclcpp_test.pb.h"
+#include "astra_test_rclcpp_v1_GearReport.hpp"
+#include "astra_test_rclcpp_v1_VehicleState.hpp"
 #include "rclcpp_test_support.hpp"
 
 namespace
@@ -59,9 +60,9 @@ namespace
     VehicleState MakeState(double speed)
     {
         VehicleState message;
-        message.set_speed_mps(speed);
-        message.set_frame_id("map");
-        message.set_stamp_ns(123456789);
+        message.speed_mps = speed;
+        message.frame_id = "map";
+        message.stamp_ns = 123456789;
         return message;
     }
 
@@ -110,14 +111,14 @@ namespace
             std::size_t found = 0;
             for (const auto& message : by_pointer)
             {
-                if (std::fabs(message->speed_mps() - speed) < 1e-9)
+                if (std::fabs(message->speed_mps - speed) < 1e-9)
                 {
                     ++found;
                 }
             }
             for (const VehicleState& message : copies)
             {
-                if (std::fabs(message.speed_mps() - speed) < 1e-9)
+                if (std::fabs(message.speed_mps - speed) < 1e-9)
                 {
                     ++found;
                 }
@@ -167,7 +168,7 @@ namespace
         EXPECT_EQ(pointers.front().get(), published.get())
             << "the in-process path must hand over the publisher's own message object";
         EXPECT_GE(pointers.front().use_count(), 2);
-        EXPECT_DOUBLE_EQ(pointers.front()->speed_mps(), 41.5);
+        EXPECT_DOUBLE_EQ(pointers.front()->speed_mps, 41.5);
     }
 
     /// G3 evidence 1: no serialize() at all on the in-process path.
@@ -175,7 +176,7 @@ namespace
     {
         auto node = Node::make_shared("no_serialize", "/test", context_);
         auto counting = MakeCountingTypeSupport<VehicleState>();
-        PublisherOptions publisher_options; // kDefault, and the counting TypeSupport
+        PublisherOptions publisher_options; // kDefault, and the counting TypeSupportHandle
         publisher_options.type_support = counting;
         auto publisher = node->create_publisher<VehicleState>("/test/no_serialize", QoS(10), publisher_options);
 
@@ -407,8 +408,8 @@ namespace
         EXPECT_GE(counting->serialize_calls(), 1) << "the transport path has to serialize";
         const std::vector<std::shared_ptr<const VehicleState>> pointers = received.Pointers();
         ASSERT_FALSE(pointers.empty());
-        EXPECT_DOUBLE_EQ(pointers.front()->speed_mps(), 11.0);
-        EXPECT_EQ(pointers.front()->frame_id(), "map");
+        EXPECT_DOUBLE_EQ(pointers.front()->speed_mps, 11.0);
+        EXPECT_EQ(pointers.front()->frame_id, "map");
     }
 
     /// publish(const T&) copies once into the fast path and delivers the payload.
@@ -426,7 +427,7 @@ namespace
             [&](const VehicleState& message)
             {
                 std::lock_guard<std::mutex> lock(mutex);
-                speeds.push_back(message.speed_mps());
+                speeds.push_back(message.speed_mps);
             },
             IntraProcessOptions());
 
@@ -491,7 +492,7 @@ namespace
             [&](std::shared_ptr<const VehicleState> message)
             {
                 std::lock_guard<std::mutex> lock(mutex);
-                speeds.push_back(message->speed_mps());
+                speeds.push_back(message->speed_mps);
             },
             IntraProcessOptions());
 

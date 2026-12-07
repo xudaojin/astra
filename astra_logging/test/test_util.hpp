@@ -21,6 +21,7 @@
 #define ASTRA_LOGGING_TEST_UTIL_HPP_
 
 #include <dirent.h>
+#include <errno.h>
 #include <sys/stat.h>
 #include <unistd.h>
 
@@ -34,15 +35,15 @@
 #include <utility>
 #include <vector>
 
+#include "astra/logging/kind.hpp"
 #include "astra/logging/log_record.hpp"
-#include "astra/logging/severity.hpp"
 #include "astra/logging/sink.hpp"
 
 namespace astra_logging_test
 {
 
     using astra::logging::LogRecord;
-    using astra::logging::Severity;
+    using astra::logging::Kind;
 
     /// Collects every record it receives; safe for concurrent producers.
     class CapturingSink : public astra::logging::Sink
@@ -99,7 +100,7 @@ namespace astra_logging_test
         void write(const LogRecord& record) override
         {
             std::unique_lock<std::mutex> lock(mutex_);
-            if (record.severity == Severity::Trace)
+            if (record.kind == Kind::Trace)
             {
                 blocked_entered_ = true;
                 entered_cv_.notify_all();
@@ -158,13 +159,35 @@ namespace astra_logging_test
         return stream << "inserted";
     }
 
-    inline LogRecord make_record(Severity severity, std::string message)
+    /// An independent oracle for the ProgressName component: the name this test process
+    /// was started under, read from the OS rather than from the module under test.
+    inline std::string expected_process_name()
+    {
+        const char* const short_name = program_invocation_short_name;
+        if (short_name != nullptr && short_name[0] != '\0')
+        {
+            return std::string(short_name);
+        }
+        char executable[4096];
+        const ssize_t length = ::readlink("/proc/self/exe", executable, sizeof(executable) - 1);
+        if (length <= 0)
+        {
+            return std::string("astra");
+        }
+        executable[static_cast<std::size_t>(length)] = '\0';
+        const std::string path(executable);
+        const std::size_t slash = path.find_last_of('/');
+        return (slash == std::string::npos) ? path : path.substr(slash + 1);
+    }
+
+    inline LogRecord make_record(Kind kind, std::string message)
     {
         LogRecord record;
         record.stamp_ns = 1700000000123456789LL;
-        record.severity = severity;
+        record.kind = kind;
         record.logger_name = "unit";
         record.file = "test/unit.cc";
+        record.function = "unit_function";
         record.line = 42;
         record.thread_id = 7;
         record.process_id = 9;

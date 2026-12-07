@@ -63,6 +63,23 @@ namespace astra
             /// when it has no segment left (for example "/").
             Result EncodeTopicName(const std::string& user_topic, const std::string& schema_hash, std::string* out);
 
+            /// Translate a DDS topic name back into the user facing topic name.
+            ///
+            /// The inverse of EncodeTopicName(): the kDdsTopicNamePrefix is dropped, every "__"
+            /// opens a new segment and one leading '/' is restored, so "astra__vehicle__state"
+            /// becomes "/vehicle/state" again.
+            ///
+            /// Two names cannot be recovered, because the encoding is not injective: a user
+            /// topic that itself contained "__" (turn__rate) and a truncated name (a topic whose
+            /// encoded form exceeded kMaxDdsTopicNameLength) both decode to the canonical form
+            /// of what they lost. Discovery only ever needs the canonical form, which is what
+            /// makes the loss acceptable (docs/design/astra_rmw_fastrtps_cpp.md §3.6.2).
+            ///
+            /// Errors: kInvalidArgument when @p out is null, when @p dds_name is outside the
+            /// "astra__" namespace (a peer of another middleware, or a builtin topic), or when
+            /// nothing but the prefix is left.
+            Result DecodeTopicName(const std::string& dds_name, std::string* out);
+
         } // namespace fastrtps
     } // namespace rmw
 } // namespace astra

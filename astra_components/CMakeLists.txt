@@ -34,20 +34,22 @@ astra_add_header_check(MODULE astra_components)
 
 if (ASTRA_BUILD_TESTS)
     find_package(GTest REQUIRED)
-    if (NOT COMMAND astra_generate_messages)
-        message(FATAL_ERROR "astra_components: astra_generate_messages is missing; astra_idl must be "
-            "configured before astra_components")
+    if (NOT COMMAND astra_generate_idl_types)
+        message(FATAL_ERROR "astra_components: astra_generate_idl_types is missing; astra_idl must "
+            "be configured before astra_components")
     endif ()
 
     # --- test messages --------------------------------------------------------
-    # SHARED, because the generated .astra.cc registers the TypeSupport in the
-    # process-wide TypeRegistry from a static initializer. The plugin and the test
-    # executable must share that one registration (docs/03 D12).
+    # SHARED, so the fixture plugin and the test executable reach one ops table and one
+    # codec instantiation instead of one copy each: the generated symbols live in this
+    # library and both sides link it (docs/design/astra_components.md).
+    # TYPE_SUPPORT_BRIDGE adds <stem>_type_support.cc, without which Publisher<T> of the
+    # type cannot resolve its TypeSupport (docs/design/astra_typesupport.md §9.10).
     add_library(astra_components_test_messages SHARED)
     astra_target_defaults(astra_components_test_messages)
-    target_link_libraries(astra_components_test_messages PUBLIC astra::typesupport astra::protobuf)
-    astra_generate_messages(TARGET astra_components_test_messages
-        PROTOS test/proto/components_test.proto)
+    astra_generate_idl_types(TARGET astra_components_test_messages
+        IDLS "${CMAKE_CURRENT_SOURCE_DIR}/test/idl/components_test.idl" TYPE_SUPPORT_BRIDGE)
+    target_link_libraries(astra_components_test_messages PUBLIC astra::typesupport)
 
     # --- fixture plugins ------------------------------------------------------
     # A plugin is a plain SHARED library that exports the three ABI symbols and

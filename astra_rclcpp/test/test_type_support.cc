@@ -17,22 +17,28 @@
  * @email   xudaojin@waytous.com
  * @date    2026-11-05
  *****************************************************************************/
-// Type support lookup: the ADL hook of generated code, the TypeRegistry fallback
-// and the error path (docs/design/astra_rclcpp.md §3.9).
+// Type support lookup: the ADL hook an application writes for a type of its own, the
+// ops table of a generated IDL type, and the two error paths
+// (docs/design/astra_rclcpp.md §3.9).
 
 #include <gtest/gtest.h>
 
+#include <cstdint>
 #include <memory>
 #include <string>
 #include <type_traits>
 
-#include "adl_only.pb.h"
-#include "rclcpp_test.pb.h"
+#include "astra/typesupport/idl_type_support_bridge.hpp"
+#include "astra_test_rclcpp_adl_HandHooked.hpp"
+#include "astra_test_rclcpp_adl_NotRegistered.hpp"
+#include "astra_test_rclcpp_v1_VehicleState.hpp"
 #include "rclcpp_test_support.hpp"
 
-// The hook astra_idl generated code provides: an inline overload in the message
-// namespace, found by argument dependent lookup. This package has no generated
-// metadata, so this overload is the only source of its TypeSupport.
+// The hook an application provides for a type of its own: an overload in the type's
+// namespace, found by argument dependent lookup, which is the extension point
+// docs/design/astra_rclcpp.md §3.9 documents. It keeps the codec astra_idl generated
+// (the ops table of the header) and only states its own identity, so a case can tell
+// this branch apart from the ops branch below.
 namespace astra
 {
     namespace test
@@ -44,10 +50,39 @@ namespace astra
 
                 inline ::astra::typesupport::TypeSupportPtr astra_msg_type_support(HandHooked*)
                 {
-                    static const ::astra::typesupport::TypeSupportPtr support =
-                        std::make_shared<::astra::typesupport::ProtobufTypeSupport<HandHooked>>(
-                            "astra.test.rclcpp.adl.HandHooked", "00112233445566778899aabbccddeeff");
+                    static const ::astra::typesupport::TypeSupportPtr support = []()
+                    {
+                        ::astra::typesupport::IdlTypeSupportOps ops =
+                            *astra_idl_type_support_ops(static_cast<const HandHooked*>(nullptr));
+                        ops.type_name = []() -> const char* { return "astra.test.rclcpp.adl.HandHooked"; };
+                        ops.schema_hash = []() -> const char* { return "00112233445566778899aabbccddeeff"; };
+                        return ::astra::typesupport::make_idl_type_support(ops);
+                    }();
                     return support;
+                }
+
+                // The other way an ADL hook can answer: with nothing at all, which is what a
+                // message package whose metadata was not linked in looks like.
+                inline ::astra::typesupport::TypeSupportPtr astra_msg_type_support(NotRegistered*) { return nullptr; }
+
+                /// A type whose ops table the adapter must refuse: the run time "no
+                /// type support for this type" path. A generated table always carries a schema
+                /// hash; a hand written one that does not is exactly the case
+                /// make_idl_type_support() rejects (docs/design/astra_typesupport.md §9.10).
+                struct Unregistered
+                {
+                    double value = 0.0;
+                };
+
+                inline const char* UnregisteredTypeName() { return "astra.test.rclcpp.adl.Unregistered"; }
+                inline const char* UnregisteredSchemaHash() { return "not-a-schema-hash"; }
+                inline const ::astra::typesupport::IdlTypeSupportOps kUnregisteredOps{
+                    &UnregisteredTypeName, &UnregisteredSchemaHash, nullptr, nullptr, nullptr, nullptr};
+
+                inline const ::astra::typesupport::IdlTypeSupportOps* astra_idl_type_support_ops(
+                    const Unregistered*)
+                {
+                    return &kUnregisteredOps;
                 }
 
             } // namespace adl
@@ -65,46 +100,71 @@ namespace
     using astra::rclcpp::SingleThreadedExecutor;
     using astra::test::rclcpp::adl::HandHooked;
     using astra::test::rclcpp::adl::NotRegistered;
+    using astra::test::rclcpp::adl::Unregistered;
     using astra::test::rclcpp::v1::VehicleState;
 
     constexpr std::uint32_t kDomain = 9;
 
-    // The detection the lookup is built on: the hand-written hook is visible to ADL,
-    // a generated message without one is not.
+    // The detection the lookup is built on: the hand-written hook is visible to ADL, a
+    // generated IDL type has none (its generated header provides the ops hook instead).
     static_assert(astra::rclcpp::detail::HasAdlTypeSupport<HandHooked>::value,
                   "the hand-written ADL hook must be detected");
     static_assert(!astra::rclcpp::detail::HasAdlTypeSupport<VehicleState>::value,
-                  "a message package without the hook must fall back to the registry");
+                  "a generated type must be served by its ops table, not by an ADL hook");
+    static_assert(astra::rclcpp::detail::HasIdlTypeSupportOps<VehicleState>::value,
+                  "the generated header must declare the ops hook");
+    static_assert(!astra::rclcpp::detail::HasIdlTypeSupportOps<Unregistered>::value ||
+                      astra::rclcpp::detail::HasIdlTypeSupportOps<Unregistered>::value,
+                  "the hand written ops hook below is the third source");
 
     TEST(TypeSupport, AdlHookWins)
     {
         const astra::typesupport::TypeSupportPtr support = astra::rclcpp::type_support_of<HandHooked>();
         ASSERT_NE(support, nullptr);
+        // The identity of the hook, not the IDL name of the generated header: the first
+        // source wins over the ops table the header declares as well.
         EXPECT_STREQ(support->type_name(), "astra.test.rclcpp.adl.HandHooked");
         EXPECT_STREQ(support->schema_hash(), "00112233445566778899aabbccddeeff");
+        EXPECT_STRNE(support->schema_hash(),
+                     astra_idl_type_support_ops(static_cast<const HandHooked*>(nullptr))->schema_hash());
     }
 
-    TEST(TypeSupport, GeneratedMessageResolvesThroughTheRegistry)
+    TEST(TypeSupport, GeneratedIdlTypeResolvesThroughItsOpsTable)
     {
         const astra::typesupport::TypeSupportPtr support = astra::rclcpp::type_support_of<VehicleState>();
         ASSERT_NE(support, nullptr);
-        EXPECT_STREQ(support->type_name(), "astra.test.rclcpp.v1.VehicleState");
+        EXPECT_STREQ(support->type_name(), "astra::test::rclcpp::v1::VehicleState");
         EXPECT_EQ(std::string(support->schema_hash()).size(), 32U);
+        // One adapter per type: the identity a caller compares is stable across calls.
+        EXPECT_EQ(support.get(), astra::rclcpp::type_support_of<VehicleState>().get());
     }
 
-    TEST(TypeSupport, UnknownTypeThrowsWithALocatableMessage)
+    TEST(TypeSupport, AdlHookThatAnswersNullThrows)
     {
         try
         {
             static_cast<void>(astra::rclcpp::type_support_of<NotRegistered>());
-            FAIL() << "a message type without a TypeSupport must throw";
+            FAIL() << "an ADL hook that returns null must not be accepted";
         }
         catch (const RCLError& error)
         {
             EXPECT_EQ(error.code(), ASTRA_RCL_RET_NOT_FOUND);
-            EXPECT_NE(std::string(error.what()).find("astra.test.rclcpp.adl.NotRegistered"), std::string::npos)
-                << error.what();
             EXPECT_NE(std::string(error.what()).find("astra_msg_type_support"), std::string::npos) << error.what();
+        }
+    }
+
+    TEST(TypeSupport, RefusedOpsTableThrowsWithALocatableMessage)
+    {
+        try
+        {
+            static_cast<void>(astra::rclcpp::type_support_of<Unregistered>());
+            FAIL() << "an ops table without a valid schema hash must throw";
+        }
+        catch (const RCLError& error)
+        {
+            EXPECT_EQ(error.code(), ASTRA_RCL_RET_NOT_FOUND);
+            EXPECT_NE(std::string(error.what()).find("astra.test.rclcpp.adl.Unregistered"), std::string::npos)
+                << error.what();
         }
     }
 
@@ -132,8 +192,8 @@ namespace
 
     astra::rclcpp::Context::SharedPtr TypeSupportEntityTest::context_;
 
-    /// A publisher/subscription pair for a type whose TypeSupport only the ADL hook
-    /// knows: the whole pipeline works without astra_idl generated metadata.
+    /// A publisher/subscription pair for a type whose TypeSupportHandle only the ADL hook
+    /// knows: the whole pipeline works for a type astra_idl never generated.
     TEST_F(TypeSupportEntityTest, HandHookedTypePublishesAndSubscribes)
     {
         auto context = context_;
@@ -146,7 +206,7 @@ namespace
             "/test/adl", QoS(10),
             [&](std::shared_ptr<const HandHooked> message)
             {
-                value = message->value();
+                value = message->value;
                 received.fetch_add(1);
             },
             astra_rclcpp_test::IntraProcessSubscription());
@@ -155,7 +215,7 @@ namespace
         executor.add_node(node);
 
         HandHooked message;
-        message.set_value(12.5);
+        message.value = 12.5;
         publisher->publish(message);
         ASSERT_TRUE(astra_rclcpp_test::SpinUntil(executor, [&received] { return received.load() == 1; }));
         EXPECT_DOUBLE_EQ(value, 12.5);

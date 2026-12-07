@@ -23,13 +23,13 @@
 #include <memory>
 #include <sstream>
 
+#include "astra/logging/kind.hpp"
 #include "astra/logging/logger.hpp"
-#include "astra/logging/severity.hpp"
 
 namespace astra::logging
 {
 
-    /// Logger used by ALOGT..ALOGF: the streaming macros without an explicit name.
+    /// The logger ALOGT..ALOGF write to.
     inline constexpr const char* kDefaultLoggerName = "astra";
 
     /// The temporary a streaming macro expands to.
@@ -42,10 +42,17 @@ namespace astra::logging
     /// prvalue temporary, and C++17 guaranteed elision needs neither.
     ///
     /// Thread safety: one object per log statement, never shared between threads.
+    ///
+    /// The last parameter is the programmatic way to reach a named logger: no macro
+    /// passes it any more (the six streaming macros are the whole user interface), but a
+    /// bridge that owns one logger per backend - astra_rcl's LogSink forwarding, for
+    /// instance - constructs this class directly with its own name and keeps the level
+    /// filter that name carries.
     class LogStream
     {
     public:
-        LogStream(Severity severity, const char* file, int line, const char* logger_name = kDefaultLoggerName);
+        LogStream(Kind kind, const char* file, int line, const char* function,
+                  const char* logger_name = kDefaultLoggerName);
         ~LogStream();
 
         LogStream(const LogStream&) = delete;
@@ -69,9 +76,10 @@ namespace astra::logging
 
     private:
         Logger* logger_;
-        Severity severity_;
+        Kind kind_;
         const char* file_;
         int line_;
+        const char* function_;
         bool active_;
         std::unique_ptr<std::ostringstream> stream_;
     };
@@ -79,22 +87,24 @@ namespace astra::logging
 } // namespace astra::logging
 
 /// Internal: the prvalue every macro below expands to. Not for direct use.
-#define ASTRA_ALOG_STREAM_(severity_value, logger_name_value)                                                          \
-    ::astra::logging::LogStream((severity_value), __FILE__, __LINE__, (logger_name_value))
+/// __builtin_FUNCTION() is the enclosing function name for the Function Name
+/// component ("" where there is none, e.g. at namespace scope).
+#define ASTRA_ALOG_STREAM_(kind_value)                                                                                 \
+    ::astra::logging::LogStream((kind_value), __FILE__, __LINE__, __builtin_FUNCTION())
 
-/// Stream into the default logger ("astra") at the level named by the suffix.
+/// Stream into the default logger ("astra") at the kind named by the suffix.
 ///
 /// Usage: `ALOGI << "DDS " << ddd;` — the macro is an expression, so
 /// `if (x) ALOGI << "a"; else ALOGW << "b";` is valid.
-#define ALOGT ASTRA_ALOG_STREAM_(::astra::logging::Severity::Trace, ::astra::logging::kDefaultLoggerName)
-#define ALOGD ASTRA_ALOG_STREAM_(::astra::logging::Severity::Debug, ::astra::logging::kDefaultLoggerName)
-#define ALOGI ASTRA_ALOG_STREAM_(::astra::logging::Severity::Info, ::astra::logging::kDefaultLoggerName)
-#define ALOGW ASTRA_ALOG_STREAM_(::astra::logging::Severity::Warn, ::astra::logging::kDefaultLoggerName)
-#define ALOGE ASTRA_ALOG_STREAM_(::astra::logging::Severity::Error, ::astra::logging::kDefaultLoggerName)
-#define ALOGF ASTRA_ALOG_STREAM_(::astra::logging::Severity::Fatal, ::astra::logging::kDefaultLoggerName)
-
-/// Stream into logger @p logger_name at @p severity, e.g.
-/// `ALOG_NAMED("dds", ::astra::logging::Severity::Error) << "timeout";`
-#define ALOG_NAMED(logger_name, severity) ASTRA_ALOG_STREAM_((severity), (logger_name))
+///
+/// These six macros are the complete user-facing logging interface: exactly one name
+/// per kind, no other spelling exists (a named logger is reached through
+/// astra::logging::get_logger() and the LogStream class, not through a macro).
+#define ALOGT ASTRA_ALOG_STREAM_(::astra::logging::Kind::Trace)
+#define ALOGD ASTRA_ALOG_STREAM_(::astra::logging::Kind::Debug)
+#define ALOGI ASTRA_ALOG_STREAM_(::astra::logging::Kind::Info)
+#define ALOGW ASTRA_ALOG_STREAM_(::astra::logging::Kind::Warn)
+#define ALOGE ASTRA_ALOG_STREAM_(::astra::logging::Kind::Error)
+#define ALOGF ASTRA_ALOG_STREAM_(::astra::logging::Kind::Fatal)
 
 #endif // ASTRA_LOGGING_ALOG_HPP_

@@ -10,7 +10,7 @@
 
 | 编号 | 目标                                 | 可验证标准                                           |
 |----|------------------------------------|-------------------------------------------------|
-| G1 | 进程间通信：基于 DDS，Protobuf 作为消息定义与序列化格式 | 两个进程通过 Cyclone DDS 互通，消息语义正确                    |
+| G1 | 进程间通信：基于 DDS，IDL（XCDR1 线格式）作为消息定义与序列化格式 | 两个进程通过 DDS 互通，消息语义正确                    |
 | G2 | 进程内通信：同进程发布订阅走零拷贝直投，不经过序列化与 DDS    | 单测断言发布路径未调用 serialize                           |
 | G3 | 通信实现可替换：DDS 后端以插件形式隔离，多后端共用一份线协议   | 后端切换只改字符串/编译开关，不改 rcl/rclcpp 代码                 |
 | G4 | 用户层 API 面向 C++，运行时核心面向 C ABI       | `astra_rcl` 头文件为纯 C 接口；`astra_rclcpp` 为 RAII 封装 |
@@ -20,7 +20,7 @@
 ### 1.2 非目标（本期明确不做）
 
 - 不做 DDS 厂商 API 的透传封装；`rclcpp` 层不得出现任何 `dds::`/`eprosima::` 符号。
-- 不做 Python/Rust 绑定（但 C ABI 为其保留可能）。
+- Python 客户端就是 `astra_rclpy`（ctypes 直连 C ABI，见 docs/design/astra_rclpy.md）；Rust 绑定不在本期。
 - 不做 rosbag 式录制回放、不做 roslaunch 式进程编排（`astra_tools` 只做查询与诊断）。
 - 不做安全插件（DDS Security）与真实车载时间同步（gPTP/PTP 落地到 `astra_clock` 的 `TimeSource` 扩展点，本期只提供仿真源与系统源）。
 
@@ -28,8 +28,13 @@
 
 ```text
                        用户代码（examples/）
-                              |
-                      astra_rclcpp   (C++ API: Node/Publisher/Subscription/Executor/IntraProcess)
+                    +------------------+------------------+
+                    |                                     |
+              astra_rclcpp                        astra_rclpy   (Python API: Context/Node/
+        (C++ API: Node/Publisher/              Publisher/Subscription/Timer/
+       Subscription/Executor/IntraProcess)     Executor, ctypes 直连 C ABI)
+                    |                                     |
+                    +------------------+------------------+
                               |
                         astra_rcl    (C ABI 运行时: context/node/pub/sub/timer/wait/guard_condition)
              +----------------+----------------+------------------+
@@ -69,8 +74,17 @@
       -> 对端 DDS DataReader -> rmw::take() -> typesupport::deserialize -> 用户消息
 ```
 
+```text
+Python（astra_rclpy，只有字节级通路）:
+  Publisher.publish(msg)
+      -> astra_rclpy.codec.encode(msg)   （schema 驱动的 XCDR1 编码，与 typesupport 逐字节一致）
+      -> astra_rcl_publish_serialized(pub, bytes, size)   （信封仍是 publisher 的 type identity）
+      -> rmw -> 对端 take_serialized -> astra_rclpy.codec.decode -> 生成的消息类实例
+```
+
 **关键契约**：进程内通路与进程间通路对外语义一致（顺序、QoS 过滤结果、回调线程由 executor 决定）；
 差异只体现在性能与 `shared_ptr` 别名（进程内两条通路共享同一个消息实例，用户不得强转修改）。
+Python 侧没有 intra-process 直投（它传的是字节，不是 `shared_ptr`），语义上与进程间通路同一条。
 
 ## 3. 模块依赖矩阵（强制执行）
 
@@ -80,13 +94,14 @@
 | astra_rcpputils          | astra_rcutils                                           | RCL/RMW/DDS/日志                 |
 | astra_logging            | astra_rcutils                                           | RCL/RMW/DDS                    |
 | astra_clock              | astra_rcutils                                           | RCL/RMW/DDS/日志                 |
-| astra_idl                | Protobuf、protoc 插件 API                                  | 运行期全部模块                        |
-| astra_typesupport        | astra_rcutils、Protobuf                                  | 具体 DDS 后端                      |
+| astra_idl                | Cyclone DDS IDL AST（构建期，`astra_cyclonedds` 的 stage；D22 后无 protobuf） | 运行期全部模块                        |
+| astra_typesupport        | astra_rcutils                                           | 具体 DDS 后端、第三方消息运行库            |
 | astra_rmw                | astra_rcutils、astra_typesupport（仅抽象）                    | Cyclone/Fast DDS、astra_logging |
 | astra_rmw_cyclonedds_cpp | astra_rmw、Cyclone DDS SDK                               | astra_rcl/rclcpp/logging       |
 | astra_rmw_fastrtps_cpp   | astra_rmw、Fast DDS SDK                                  | astra_rcl/rclcpp/logging       |
 | astra_rcl                | astra_rmw、astra_typesupport、astra_rcutils               | 具体 DDS SDK                     |
 | astra_rclcpp             | astra_rcl、astra_rcpputils、astra_typesupport、astra_clock、astra_logging（Node::get_logger，见 D17） | 具体 DDS SDK |
+| astra_rclpy              | astra_rcl（运行期，ctypes）；astra_idl（构建期产出消息类与注册表） | 具体 DDS SDK、astra_typesupport（不链接） |
 | astra_parameters         | astra_rcl、astra_rcutils                                 | 具体 DDS SDK                     |
 | astra_components         | astra_rclcpp、astra_rcpputils                            | 具体 DDS SDK                     |
 | astra_tools              | astra_rcl/rclcpp 公开接口                                   | 具体 DDS SDK                     |
@@ -188,12 +203,13 @@ QoS 不兼容（如可靠发布 + 尽力订阅）时：后端返回明确错误�
 
 - 单一顶层 CMake 超级构建（`add_subdirectory` 按依赖顺序），不依赖 colcon，也不依赖 ROS 环境。
 - 每个模块导出 `astra::<模块短名>` 别名目标（如 `astra::rcutils`），模块间只通过别名链接。
-- 选项：`ASTRA_BUILD_TESTS`（默认 ON）、`ASTRA_BUILD_FASTRTPS`（默认 OFF，库缺失时自动关闭）、
-  `ASTRA_BUILD_TOOLS`（默认 ON）、`ASTRA_ENABLE_INTRAPROCESS`（默认 ON）。
-- 依赖探测：Cyclone DDS 用 `find_package(CycloneDDS)`；Fast DDS 用 `find_package(fastdds QUIET)`，
-  找不到则 `message(STATUS ...)` 并跳过该后端（**不是错误**）。
-- Protobuf：系统无 CMake config，使用 `pkg-config protobuf` + `find_program(protoc)`；
-  找不到 protoc 时 `astra_idl` 关闭并提示。
+- 选项：`ASTRA_BUILD_TESTS`（默认 ON）、`ASTRA_BUILD_TOOLS`（默认 ON）、`ASTRA_ENABLE_INTRAPROCESS`（默认 ON）、
+  `ASTRA_USE_SYSTEM_CYCLONEDDS` / `ASTRA_USE_SYSTEM_FASTDDS`（默认 OFF：用 vendored 源码；置 ON 则改为 `find_package` 外部安装）。
+- 依赖探测：两个 DDS 栈是**本仓库的 vendored 子模块**（`astra_cyclonedds` / `astra_fastdds`，见 `docs/06-install-layout.md`），
+  对外统一成 `find_package(cyclone_dds REQUIRED)` / `find_package(fast_dds REQUIRED)`；树内构建时直接用模块提供的
+  INTERFACE 目标，不需要 find_package。原上游包名（`CycloneDDS`、`fastrtps`）只在转发 config 里出现。
+  两个栈都随树构建，因此不再有"库缺失就跳过后端"这条路径。
+- 消息定义：只有 IDL（`astra_idl_gen` + idlc，见 docs/03 D22），因此构建期不再探测 protobuf/protoc。
 
 ## 10. 测试策略
 
@@ -236,7 +252,6 @@ QoS 不兼容（如可靠发布 + 尽力订阅）时：后端返回明确错误�
 
 - Cyclone DDS 11.0.1（C 与 C++ 绑定）、`idlc`、`ddsperf/ddsls` 已安装，CMake config 可发现。
 - Fast DDS 与 `fastddsgen` **未安装**；本环境 `sudo` 被 no-new-privileges 阻止，无法自行安装。
-- Protobuf 3.21.12（`libprotoc`）与 `pkg-config` 可用；**没有** CMake config。
 - gtest 与 CMake config 可用；cmake 3.28；默认 gcc 9.5，另有 gcc-13 / clang-18。
 
 **本期假设（等待你确认后可推翻）**
@@ -252,4 +267,4 @@ QoS 不兼容（如可靠发布 + 尽力订阅）时：后端返回明确错误�
 - R1：`idlc` 生成的 C 类型与本仓库命名冲突 → 生成物放入构建目录私有命名空间，不安装。
 - R2：进程内通路与 DDS 通路的 QoS 语义不完全等价（如 reliability 在进程内无意义）→ 在 M4 用文档 +
   单测固定「进程内只保证顺序与 depth 队列语义」，并在设计文档写明。
-- R3：Protobuf 3.21 无 CMake config，需手写 find 逻辑，升级到 4.x 时需复核。
+- R3：（已消解，D22）原"Protobuf 无 CMake config 需手写 find"的风险随 protobuf 退场一起消失。

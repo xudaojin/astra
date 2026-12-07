@@ -28,7 +28,7 @@
 
 #include "astra/logging/alog.hpp"
 #include "astra/logging/logging.hpp"
-#include "astra/logging/severity.hpp"
+#include "astra/logging/kind.hpp"
 #include "test_util.hpp"
 
 namespace logging = astra::logging;
@@ -61,7 +61,7 @@ TEST(ThreadTest, ConcurrentSynchronousLoggingIsConserved)
     auto capture = std::make_shared<CapturingSink>();
     logging::initialize();
     logging::set_async(false);
-    logging::set_default_level(logging::Severity::Warn);
+    logging::set_default_level(logging::Kind::Warn);
     logging::set_sinks({capture});
     const logging::Statistics before = logging::statistics();
 
@@ -73,10 +73,10 @@ TEST(ThreadTest, ConcurrentSynchronousLoggingIsConserved)
             [thread_index]
             {
                 logging::Logger& logger = logging::get_logger("thread.sync." + std::to_string(thread_index));
-                logger.set_level(logging::Severity::Warn);
+                logger.set_level(logging::Kind::Warn);
                 for (int record_index = 0; record_index < kRecordsPerThread; ++record_index)
                 {
-                    logger.log(make_record(logging::Severity::Warn, "concurrent"));
+                    logger.log(make_record(logging::Kind::Warn, "concurrent"));
                 }
             });
     }
@@ -95,8 +95,8 @@ TEST(ThreadTest, ConcurrentAsyncLoggingKeepsWrittenPlusDropped)
 {
     auto capture = std::make_shared<CapturingSink>();
     logging::initialize();
-    logging::set_default_level(logging::Severity::Trace);
-    logging::get_logger(logging::kDefaultLoggerName).set_level(logging::Severity::Trace);
+    logging::set_default_level(logging::Kind::Trace);
+    logging::get_logger(logging::kDefaultLoggerName).set_level(logging::Kind::Trace);
     logging::set_sinks({capture});
     logging::set_async(true, 256);
     const logging::Statistics before = logging::statistics();
@@ -125,16 +125,16 @@ TEST(ThreadTest, ConcurrentAsyncLoggingKeepsWrittenPlusDropped)
     EXPECT_EQ(static_cast<size_t>(delta.written), capture->count());
 
     logging::set_async(false);
-    logging::set_default_level(logging::Severity::Warn);
+    logging::set_default_level(logging::Kind::Warn);
 }
 
-TEST(ThreadTest, ConcurrentMacrosAndNamedMacrosDoNotInterleaveMessages)
+TEST(ThreadTest, ConcurrentMacrosDoNotInterleaveMessages)
 {
     auto capture = std::make_shared<CapturingSink>();
     logging::initialize();
     logging::set_async(false);
-    logging::set_default_level(logging::Severity::Info);
-    logging::get_logger(logging::kDefaultLoggerName).set_level(logging::Severity::Info);
+    logging::set_default_level(logging::Kind::Info);
+    logging::get_logger(logging::kDefaultLoggerName).set_level(logging::Kind::Info);
     logging::set_sinks({capture});
 
     std::vector<std::thread> threads;
@@ -163,5 +163,5 @@ TEST(ThreadTest, ConcurrentMacrosAndNamedMacrosDoNotInterleaveMessages)
         EXPECT_EQ(1, std::count(record.message.begin(), record.message.end(), ' '));
         EXPECT_NE(std::string::npos, record.message.find(" r"));
     }
-    logging::set_default_level(logging::Severity::Warn);
+    logging::set_default_level(logging::Kind::Warn);
 }

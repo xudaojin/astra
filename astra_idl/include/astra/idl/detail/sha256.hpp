@@ -79,6 +79,11 @@ namespace astra
         /// to_hex_lower(sha256(data)) - the form docs/02-wire-protocol.md §5 uses.
         std::string sha256_hex(std::string_view data);
 
+        /// Characters of hex(SHA-256(...)) kept by the schema hash of
+        /// docs/02-wire-protocol.md §5 (S6-2 moved it here from the deleted
+        /// protobuf-side detail/schema_hash.hpp: the constant is format independent).
+        inline constexpr std::size_t kSchemaHashLength = 32;
+
     } // namespace idl
 } // namespace astra
 

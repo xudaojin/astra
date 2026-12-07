@@ -36,6 +36,7 @@
 #include "astra/rclcpp/detail/node_impl.hpp"
 #include "astra/rclcpp/publisher.hpp"
 #include "astra/rclcpp/qos.hpp"
+#include "astra/rclcpp/serialized_subscription.hpp"
 #include "astra/rclcpp/subscription.hpp"
 #include "astra/rclcpp/timer.hpp"
 #include "astra/rclcpp/type_support.hpp"
@@ -60,7 +61,7 @@ namespace astra
         ///         timer_ = create_wall_timer(std::chrono::seconds(1), [this] { Tick(); });
         ///     }
         ///
-        ///     void Tick() { ASTRA_INFO(get_logger(), "tick"); }
+        ///     void Tick() { ALOGI << "tick"; }
         /// private:
         ///     astra::Timer::SharedPtr timer_;
         /// };
@@ -84,6 +85,11 @@ namespace astra
         ///
         /// Thread safety: create_*() may be called concurrently with callbacks running,
         /// but not concurrently with the destruction of the last reference to the node.
+        ///
+        /// Discovery (§3.10): the constructor also starts the node's heartbeat on
+        /// /astra/discovery_info (name, namespace, host, pid, backend, domain and this
+        /// node's endpoints). It never fails the node: ASTRA_GRAPH_DISCOVERY=0 switches it
+        /// off, and a channel that cannot be created is only logged.
         class Node : public std::enable_shared_from_this<Node>
         {
         public:
@@ -115,10 +121,15 @@ namespace astra
             /// Naming rule: the logger name is exactly the node name, so
             /// `get_logger().name() == name()` holds and two nodes created with the same
             /// name share one logger instance (the astra_logging registry is keyed by name
-            /// and never destroys an entry). Severity: the process default (kWarn) until
-            /// someone sets a level — a ported ROS 2 program that wants INFO output calls
-            /// astra::logging::set_default_level(Severity::Info), or
+            /// and never destroys an entry). Level: the process default (Kind::Trace, the
+            /// zero value) until someone sets one — a program that wants a quieter default
+            /// calls astra::logging::set_default_level(astra::logging::Kind::Info), or
             /// get_logger().set_level(...) for this node alone.
+            ///
+            /// This is a programmatic handle (filtering, per-node levels, the name for API
+            /// calls), not the log entry: logging goes through ALOGT..ALOGF, which write to
+            /// the default logger, and the rendered line names the process rather than the
+            /// logger (`docs/design/astra_logging.md` §4.3).
             ///
             /// The reference is stable for the lifetime of the process and safe to use from
             /// any thread (astra_logging guarantees both).
@@ -140,7 +151,7 @@ namespace astra
             /// Create a publisher on @p topic.
             ///
             /// Throws RCLError when the topic is empty or malformed, the QoS is unusable,
-            /// the node is finished, or the message type has no TypeSupport (§3.9).
+            /// the node is finished, or the message type has no TypeSupportHandle (§3.9).
             template <typename T>
             typename Publisher<T>::SharedPtr create_publisher(const std::string& topic, const QoS& qos,
                                                               const PublisherOptions& options = PublisherOptions())
@@ -148,6 +159,7 @@ namespace astra
                 const typesupport::TypeSupportPtr type_support = resolve_type_support<T>(options.type_support);
                 auto publisher = std::make_shared<Publisher<T>>(impl_, topic, qos, options, type_support);
                 impl_->add_publisher(publisher);
+                impl_->notify_endpoints_changed();
                 return publisher;
             }
 
@@ -178,6 +190,7 @@ namespace astra
                 auto subscription = std::make_shared<Subscription<T>>(impl_, topic, qos, options, type_support,
                                                                       std::move(callback), nullptr);
                 impl_->add_subscription(subscription);
+                impl_->notify_endpoints_changed();
                 return subscription;
             }
 
@@ -205,6 +218,7 @@ namespace astra
                 auto subscription = std::make_shared<Subscription<T>>(impl_, topic, qos, options, type_support, nullptr,
                                                                       std::move(callback));
                 impl_->add_subscription(subscription);
+                impl_->notify_endpoints_changed();
                 return subscription;
             }
 
@@ -217,6 +231,26 @@ namespace astra
             {
                 return create_subscription<T>(topic, QoS(depth), std::move(callback), options);
             }
+
+            /// Create a reader that hands out the envelope and the payload bytes of a
+            /// sample instead of a decoded message (§3.11).
+            ///
+            /// The counterpart of create_subscription<T>() for a tool that describes a topic
+            /// it has no compiled message type for: the reader matches writers by
+            /// @p type_name/@p schema_hash (the business identity the discovery graph reports)
+            /// and returns what the transport delivered.
+            ///
+            /// @param capacity samples buffered per writer; 0 derives it from @p qos like the
+            ///        typed reader does.
+            ///
+            /// Throws RCLError: ASTRA_RCL_RET_INVALID_ARGUMENT (empty type name, malformed
+            /// schema hash, or a topic/QoS astra_rcl rejects), ASTRA_RCL_RET_NOT_INITIALIZED
+            /// (the node is finished), ASTRA_RCL_RET_ERROR (the backend refused the reader).
+            SerializedSubscription::SharedPtr create_serialized_subscription(const std::string& topic,
+                                                                             const std::string& type_name,
+                                                                             const std::string& schema_hash,
+                                                                             const QoS& qos,
+                                                                             std::size_t capacity = 0);
 
             /// Create a periodic timer.
             ///
@@ -231,9 +265,15 @@ namespace astra
                                                CallbackGroup::SharedPtr group = nullptr);
 
         private:
+            /// Create the discovery heartbeat, its timer and its first sample (§3.10).
+            void StartGraphHeartbeat();
+
             std::shared_ptr<detail::NodeImpl> impl_;
             /// Owned by the astra_logging registry, never by the node (§3.7).
             astra::logging::Logger* logger_ = nullptr;
+            /// The discovery heartbeat; empty when discovery is off (§3.10). Declared last so it
+            /// is destroyed first: the tree below it (publisher -> NodeImpl) is still complete.
+            std::shared_ptr<detail::GraphHeartbeat> graph_heartbeat_;
         };
 
     } // namespace rclcpp

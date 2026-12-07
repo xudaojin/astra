@@ -48,9 +48,11 @@ namespace astra
         /// created with (docs/design/astra_rmw.md §5). Destroying an entity first is
         /// equally valid; the participant keeps no dangling pointer to it.
         ///
-        /// Threading: Create* and GetTopicNamesAndTypes() may be called concurrently
-        /// from several threads. Every entity they produce is documented separately
-        /// (Publisher, Subscription, WaitSet, GuardCondition).
+        /// Threading: Create*, GetTopicNamesAndTypes(), CountEndpoints(),
+        /// GetParticipants() and GetEndpointInfo() may be called concurrently from
+        /// several threads — including from a tool thread while application threads keep
+        /// publishing. Every entity they produce is documented separately (Publisher,
+        /// Subscription, WaitSet, GuardCondition).
         class Participant
         {
         public:
@@ -102,20 +104,82 @@ namespace astra
             /// CreatePublisher().
             virtual Result CreateGuardCondition(std::unique_ptr<GuardCondition>* out) = 0;
 
-            /// Snapshot of every topic the participant knows about: the ones it created
-            /// plus, for a vendor that reports it, the ones discovered in the domain
-            /// (docs/02-wire-protocol.md §7).
+            /// The graph query: every topic that currently exists in this participant's
+            /// domain, discovered through DDS discovery — from this participant, from
+            /// every other participant of the process, and from every other process of
+            /// the same domain (docs/design/astra_rmw.md §3.11).
+            ///
+            /// A topic is in the graph while at least one endpoint carries it, and it
+            /// leaves the graph when its last endpoint is destroyed; discovery is
+            /// asynchronous, so a snapshot may lag by a polling interval. A caller that
+            /// needs a guarantee polls with a deadline (the contract suite uses 2 s).
+            ///
+            /// @p type_name and @p schema_hash are the business identity of the topic, not
+            /// the envelope type the vendor sees. A backend learns that identity from the
+            /// endpoints of the domain: a topic whose endpoints do not carry it (a peer of
+            /// another middleware, a hand written DDS writer) is reported with the vendor
+            /// type name — which, on this single envelope wire protocol, is
+            /// "astra::dds::WireMessage" — and an empty schema hash
+            /// (docs/02-wire-protocol.md §1).
             ///
             /// @param[out] out cleared first, then filled; must not be null.
-            /// @p type_name and @p schema_hash are the business identity of the topic, not
-            /// the envelope type the vendor sees.
             ///
-            /// Errors: kInvalidArgument (null @p out), kNotInitialized.
+            /// Errors: kInvalidArgument (null @p out), kNotInitialized, kUnsupported
+            /// (the backend implements no graph query), kBackendFailure (vendor error).
             virtual Result GetTopicNamesAndTypes(std::vector<TopicNameAndType>* out) const = 0;
 
             /// The domain this participant lives in, as configured through
             /// BackendOptions::domain; stable for the lifetime of the object.
             virtual const std::string& Domain() const = 0;
+
+            /// How many writers and readers @p topic has in this participant's domain,
+            /// across participants and processes — the counterpart of
+            /// GetTopicNamesAndTypes() for one topic.
+            ///
+            /// A topic that is not in the graph reports zero counts, not kNotFound: for a
+            /// graph query "nothing there" is an answer, not an error. Counts are a
+            /// snapshot, so a concurrently created endpoint may or may not be included.
+            ///
+            /// @param[out] counts receives the counts, or zeros on failure; must not be
+            /// null.
+            ///
+            /// Errors: kInvalidArgument (empty @p topic, null @p counts), kNotInitialized,
+            /// kUnsupported, kBackendFailure.
+            ///
+            /// Default implementation: kUnsupported. A backend that predates this query
+            /// keeps building and reports honestly that it has no graph; it must not
+            /// pretend to know the domain (that is the mistake this default prevents).
+            virtual Result CountEndpoints(const std::string& topic, EndpointCounts* counts) const;
+
+            /// Every participant of this participant's domain, including this one, across
+            /// processes. Only the vendor identity is exposed (ParticipantInfo::guid):
+            /// node names, namespaces and PIDs belong to rclcpp's discovery_info topic,
+            /// not to the rmw layer.
+            ///
+            /// @param[out] out cleared first, then filled; must not be null. Order is
+            /// unspecified and may change between snapshots.
+            ///
+            /// Errors: kInvalidArgument (null @p out), kNotInitialized, kUnsupported,
+            /// kBackendFailure. Default implementation: kUnsupported, as CountEndpoints().
+            virtual Result GetParticipants(std::vector<ParticipantInfo>* out) const;
+
+            /// One entry per endpoint of @p topic — its writers and its readers, across
+            /// participants and processes — carrying the business type identity each
+            /// endpoint published.
+            ///
+            /// This is the only graph query that answers "which business type does this
+            /// topic carry, and with which schema", because on this wire protocol the DDS
+            /// type of every endpoint is the same envelope type
+            /// (docs/02-wire-protocol.md §1): a backend that supports the query reads the
+            /// identity the endpoint published next to its samples, and reports an empty
+            /// @c type_name/@c schema_hash for an endpoint that published none.
+            ///
+            /// @param[out] out cleared first, then filled; must not be null. Order is
+            /// unspecified. A topic with no endpoints yields an empty vector, not an error.
+            ///
+            /// Errors: kInvalidArgument (empty @p topic, null @p out), kNotInitialized,
+            /// kUnsupported, kBackendFailure. Default implementation: kUnsupported.
+            virtual Result GetEndpointInfo(const std::string& topic, std::vector<EndpointInfo>* out) const;
         };
 
     } // namespace rmw

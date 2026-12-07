@@ -30,10 +30,11 @@
 #include <utility>
 #include <vector>
 
+#include "astra/logging/detail/format.hpp"
 #include "astra/logging/detail/state.hpp"
 #include "astra/logging/log_record.hpp"
+#include "astra/logging/kind.hpp"
 #include "astra/logging/logger.hpp"
-#include "astra/logging/severity.hpp"
 #include "astra/logging/sink.hpp"
 
 namespace astra::logging
@@ -52,8 +53,12 @@ namespace astra::logging
             // --- configuration -------------------------------------------------------
             /// False after shutdown(); checked first on every dispatch.
             std::atomic<bool> enabled{true};
-            /// Numeric Severity inherited by loggers without an override.
-            std::atomic<int> default_level{static_cast<int>(Severity::Info)};
+            /// Numeric Kind inherited by loggers without an override: the zero value,
+            /// Kind::Trace, so a freshly initialized process shows every kind.
+            std::atomic<int> default_level{static_cast<int>(Kind::Trace)};
+            /// True once the application called set_default_level(); initialize() then
+            /// leaves that choice alone instead of re-arming the Trace default.
+            std::atomic<bool> default_level_explicit{false};
 
             /// Guards `sinks` and `auto_console`.
             std::mutex sinks_mutex;
@@ -253,7 +258,7 @@ namespace astra::logging
             return reference;
         }
 
-        Severity effective_default_level() { return default_level(); }
+        Kind effective_default_level() { return default_level(); }
 
         void dispatch(const LogRecord& record)
         {
@@ -272,7 +277,7 @@ namespace astra::logging
                 {
                     return;
                 }
-                if (static_cast<int>(record.severity) < static_cast<int>(Severity::Warn))
+                if (static_cast<int>(record.kind) < static_cast<int>(Kind::Warn))
                 {
                     s.dropped.fetch_add(1, std::memory_order_relaxed);
                     return;
@@ -294,7 +299,16 @@ namespace astra::logging
                 s.auto_console = true;
             }
         }
+        // The default level is decided here, at initialization: Trace (0) unless the
+        // application already chose one, which is never discarded.
+        if (!s.default_level_explicit.load(std::memory_order_relaxed))
+        {
+            s.default_level.store(static_cast<int>(Kind::Trace), std::memory_order_relaxed);
+        }
         s.enabled.store(true, std::memory_order_release);
+        // Settle the ProgressName component here, at start-up: the process name is then
+        // resolved exactly once instead of on (and never again after) the first line.
+        detail::process_name();
     }
 
     void shutdown()
@@ -310,12 +324,14 @@ namespace astra::logging
         }
     }
 
-    void set_default_level(Severity severity)
+    void set_default_level(Kind kind)
     {
-        state().default_level.store(static_cast<int>(severity), std::memory_order_relaxed);
+        State& s = state();
+        s.default_level.store(static_cast<int>(kind), std::memory_order_relaxed);
+        s.default_level_explicit.store(true, std::memory_order_relaxed);
     }
 
-    Severity default_level() { return static_cast<Severity>(state().default_level.load(std::memory_order_relaxed)); }
+    Kind default_level() { return static_cast<Kind>(state().default_level.load(std::memory_order_relaxed)); }
 
     Logger& get_logger(const std::string& name) { return detail::LoggerRegistry::instance().get_or_create(name); }
 

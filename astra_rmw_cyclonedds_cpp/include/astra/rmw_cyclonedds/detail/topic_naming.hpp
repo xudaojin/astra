@@ -59,6 +59,26 @@ namespace astra
             /// when it has no segment left (for example "/").
             Result EncodeTopicName(const std::string& user_topic, const std::string& schema_hash, std::string* out);
 
+            /// Translate a DDS topic name of the wire protocol back into the user facing topic
+            /// name: the inverse of EncodeTopicName() for every name it produces.
+            ///
+            /// "astra__vehicle__state" becomes "/vehicle/state", so the graph query can report
+            /// what the caller of Participant::CreatePublisher() passed in. Two properties are
+            /// worth naming, because a caller must not assume more:
+            ///
+            ///  - the result always carries the leading '/', i.e. it is the canonical form:
+            ///    "vehicle/state" and "/vehicle/state" encode to the same DDS name and both
+            ///    decode to "/vehicle/state";
+            ///  - a user topic that contains a segment with a literal "__" cannot be
+            ///    distinguished from a nested one (EncodeTopicName() maps both to the same DDS
+            ///    name on purpose), and a name above kMaxDdsTopicNameLength was truncated at
+            ///    encode time: such a name decodes to a stable, unique, but not identical
+            ///    string.
+            ///
+            /// Errors: kInvalidArgument (null @p out, no kDdsTopicNamePrefix, or nothing left
+            /// after it).
+            Result DecodeTopicName(const std::string& dds_name, std::string* out);
+
         } // namespace cyclonedds
     } // namespace rmw
 } // namespace astra

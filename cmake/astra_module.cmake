@@ -63,7 +63,17 @@ function(astra_add_module)
     # Installed artefacts must resolve their Astra siblings without LD_LIBRARY_PATH:
     # $ORIGIN covers lib -> lib, $ORIGIN/../<libdir> covers bin -> lib.
     # (Assumes a flat install libdir; a multiarch layout would need its own logic.)
+    #
+    # BUILD_RPATH is spelled out as well, because leaving it to the generator makes the
+    # build tree DT_RUNPATH an accident of the link line: a module that links no in-tree
+    # library gets a runpath of separators only (":::"), and cmake_install.cmake bakes a
+    # snapshot of that value into OLD_RPATH. A library that was linked before a
+    # reconfigure changed its link line then no longer carries the expected runpath and
+    # "cmake --install" fails with "file RPATH_CHANGE could not write new RPATH". One
+    # fixed $ORIGIN entry keeps the build tree runpath non-empty and deterministic, so
+    # the value in the file and the value the install script replaces always agree.
     set_target_properties(${ARG_NAME} PROPERTIES
+        BUILD_RPATH "\$ORIGIN;\$ORIGIN/../${CMAKE_INSTALL_LIBDIR}"
         INSTALL_RPATH "\$ORIGIN;\$ORIGIN/../${CMAKE_INSTALL_LIBDIR}")
 
     if (ARG_DEFINITIONS)
@@ -76,10 +86,20 @@ function(astra_add_module)
         target_link_libraries(${ARG_NAME} PRIVATE ${ARG_PRIVATE_DEPS})
     endif ()
 
+    # One install COMPONENT per module: that is what packaging/ uses to build one
+    # .deb per module without maintaining file lists by hand.
+    # COMPONENT is per artifact group, so it has to be repeated: a trailing one only
+    # tags the last group (RUNTIME), which silently left every .so "Unspecified".
+    # Remember that the export set has at least one target: an ASTRA_ONLY subset that
+    # exports nothing must not reach install(EXPORT) with an empty/unknown set.
+    # CACHE INTERNAL, not PARENT_SCOPE: a function parent scope is the module directory,
+    # and directory variables do not propagate upwards to the top-level file.
+    set(ASTRA_TARGETS_EXPORT_NONEMPTY TRUE CACHE INTERNAL "astra: at least one module exports targets")
+
     install(TARGETS ${ARG_NAME} EXPORT astraTargets
-        ARCHIVE DESTINATION ${CMAKE_INSTALL_LIBDIR}
-        LIBRARY DESTINATION ${CMAKE_INSTALL_LIBDIR}
-        RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR})
+        ARCHIVE DESTINATION ${CMAKE_INSTALL_LIBDIR} COMPONENT ${ARG_NAME}
+        LIBRARY DESTINATION ${CMAKE_INSTALL_LIBDIR} COMPONENT ${ARG_NAME}
+        RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR} COMPONENT ${ARG_NAME})
     # include/astra/<module>/detail/ holds implementation-detail headers. They are
     # installed by default because public template headers include them (a package
     # that ships a header it cannot resolve is broken). Modules whose detail headers
@@ -87,9 +107,11 @@ function(astra_add_module)
     # build-generated type -- opt out with NO_INSTALL_DETAIL.
     if (ARG_NO_INSTALL_DETAIL)
         install(DIRECTORY include/ DESTINATION ${CMAKE_INSTALL_INCLUDEDIR}
+            COMPONENT ${ARG_NAME}
             FILES_MATCHING PATTERN "*.hpp" PATTERN "*.h" PATTERN "detail" EXCLUDE)
     else ()
         install(DIRECTORY include/ DESTINATION ${CMAKE_INSTALL_INCLUDEDIR}
+            COMPONENT ${ARG_NAME}
             FILES_MATCHING PATTERN "*.hpp" PATTERN "*.h")
     endif ()
 endfunction()

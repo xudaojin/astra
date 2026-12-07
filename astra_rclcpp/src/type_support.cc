@@ -30,10 +30,10 @@ namespace astra
             namespace
             {
 
-                /// The TypeSupport of the astra_rcl call running on this thread, if any.
+                /// The TypeSupportHandle of the astra_rcl call running on this thread, if any.
                 ///
                 /// A pointer to pointer, because the scope has to restore the previous value on
-                /// destruction and the TypeSupport itself is owned elsewhere.
+                /// destruction and the TypeSupportHandle itself is owned elsewhere.
                 thread_local const typesupport::TypeSupportPtr* current_scope = nullptr;
 
             } // namespace

@@ -32,7 +32,8 @@
 #include <string>
 #include <utility>
 
-#include "rclcpp_test.pb.h"
+#include "astra_test_rclcpp_v1_GearReport.hpp"
+#include "astra_test_rclcpp_v1_VehicleState.hpp"
 #include "rclcpp_test_support.hpp"
 
 namespace
@@ -55,8 +56,8 @@ namespace
     VehicleState MakeState(double speed)
     {
         VehicleState message;
-        message.set_speed_mps(speed);
-        message.set_frame_id("map");
+        message.speed_mps = speed;
+        message.frame_id = "map";
         return message;
     }
 
@@ -73,7 +74,7 @@ namespace
                 "/test/derived_node_derived", 10,
                 [this](std::shared_ptr<const VehicleState> message)
                 {
-                    last_speed_.store(message->speed_mps(), std::memory_order_relaxed);
+                    last_speed_.store(message->speed_mps, std::memory_order_relaxed);
                     received_.fetch_add(1, std::memory_order_relaxed);
                 });
         }
@@ -152,8 +153,8 @@ namespace
 
         ASSERT_TRUE(astra_rclcpp_test::PublishUntil(publisher, executor, MakeState(12.25),
                                                     [&received] { return received.load() >= 1; }));
-        EXPECT_EQ(sample.speed_mps(), 12.25);
-        EXPECT_EQ(sample.frame_id(), std::string("map"));
+        EXPECT_EQ(sample.speed_mps, 12.25);
+        EXPECT_EQ(sample.frame_id, std::string("map"));
     }
 
     TEST_F(Ros2StyleTest, FactoryAndQosSpellingsStillWork)
@@ -170,7 +171,7 @@ namespace
             "/test/derived_node_regression", QoS(10),
             [&received](const VehicleState& message)
             {
-                EXPECT_EQ(message.frame_id(), std::string("map"));
+                EXPECT_EQ(message.frame_id, std::string("map"));
                 received.fetch_add(1, std::memory_order_relaxed);
             },
             astra_rclcpp_test::IntraProcessSubscription());

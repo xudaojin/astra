@@ -84,11 +84,11 @@ namespace astra
                     cv.notify_all();
                 }
 
-                void Log(int severity, const std::string& message) const
+                void Log(int level, const std::string& message) const
                 {
                     if (sink.log != nullptr)
                     {
-                        sink.log(sink.user_data, severity, message.c_str());
+                        sink.log(sink.user_data, level, message.c_str());
                     }
                 }
             };

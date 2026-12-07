@@ -24,8 +24,32 @@
 
 #include "astra/logging/alog.hpp"
 #include "astra/logging/logging.hpp"
-#include "astra/logging/severity.hpp"
+#include "astra/logging/kind.hpp"
 #include "test_util.hpp"
+
+// The macro family is closed at six names, one per kind: a name that goes missing fails
+// the build here instead of silently dropping a level. The other direction - nothing
+// beyond these six exists - is asserted tree-wide by the astra_logging.macro_family
+// CTest (test/check_macro_family.cmake), which is also the one place allowed to spell
+// the deleted variant.
+#ifndef ALOGT
+#error "ALOGT is missing: ALOGT/ALOGD/ALOGI/ALOGW/ALOGE/ALOGF are the whole macro family"
+#endif
+#ifndef ALOGD
+#error "ALOGD is missing: ALOGT/ALOGD/ALOGI/ALOGW/ALOGE/ALOGF are the whole macro family"
+#endif
+#ifndef ALOGI
+#error "ALOGI is missing: ALOGT/ALOGD/ALOGI/ALOGW/ALOGE/ALOGF are the whole macro family"
+#endif
+#ifndef ALOGW
+#error "ALOGW is missing: ALOGT/ALOGD/ALOGI/ALOGW/ALOGE/ALOGF are the whole macro family"
+#endif
+#ifndef ALOGE
+#error "ALOGE is missing: ALOGT/ALOGD/ALOGI/ALOGW/ALOGE/ALOGF are the whole macro family"
+#endif
+#ifndef ALOGF
+#error "ALOGF is missing: ALOGT/ALOGD/ALOGI/ALOGW/ALOGE/ALOGF are the whole macro family"
+#endif
 
 namespace logging = astra::logging;
 using astra_logging_test::CapturingSink;
@@ -34,7 +58,7 @@ using astra_logging_test::InsertCounter;
 namespace
 {
 
-    std::shared_ptr<CapturingSink> configure_capture(logging::Severity default_level)
+    std::shared_ptr<CapturingSink> configure_capture(logging::Kind default_level)
     {
         auto capture = std::make_shared<CapturingSink>();
         logging::initialize();
@@ -49,7 +73,7 @@ namespace
 
 TEST(AlogTest, FilteredStatementCallsNoInsertionOperator)
 {
-    const auto capture = configure_capture(logging::Severity::Warn);
+    const auto capture = configure_capture(logging::Kind::Warn);
     int insertions = 0;
     ALOGD << InsertCounter{&insertions};
     ALOGI << InsertCounter{&insertions};
@@ -64,24 +88,26 @@ TEST(AlogTest, FilteredStatementCallsNoInsertionOperator)
 
 TEST(AlogTest, RecordCarriesEveryField)
 {
-    const auto capture = configure_capture(logging::Severity::Debug);
+    const auto capture = configure_capture(logging::Kind::Debug);
     ALOGI << "DDS " << 42 << " " << std::string("works");
     const std::vector<logging::LogRecord> records = capture->records();
     ASSERT_EQ(1u, records.size());
     const logging::LogRecord& record = records.front();
     EXPECT_EQ("DDS 42 works", record.message);
-    EXPECT_EQ(logging::Severity::Info, record.severity);
+    EXPECT_EQ(logging::Kind::Info, record.kind);
     EXPECT_STREQ(logging::kDefaultLoggerName, record.logger_name);
     EXPECT_NE(std::string::npos, std::string(record.file).find("test_alog.cc"));
+    // __builtin_FUNCTION() of a gtest body is the enclosing member function name.
+    EXPECT_STREQ("TestBody", record.function);
     EXPECT_GT(record.line, 0);
     EXPECT_GT(record.stamp_ns, 0);
     EXPECT_GT(record.process_id, 0);
     EXPECT_GT(record.thread_id, 0);
 }
 
-TEST(AlogTest, EveryMacroMapsToItsSeverity)
+TEST(AlogTest, EveryMacroMapsToItsKind)
 {
-    const auto capture = configure_capture(logging::Severity::Trace);
+    const auto capture = configure_capture(logging::Kind::Trace);
     ALOGT << "trace";
     ALOGD << "debug";
     ALOGI << "info";
@@ -90,35 +116,38 @@ TEST(AlogTest, EveryMacroMapsToItsSeverity)
     ALOGF << "fatal";
     const std::vector<logging::LogRecord> records = capture->records();
     ASSERT_EQ(6u, records.size());
-    for (int index = 0; index < logging::kSeverityCount; ++index)
+    for (int index = 0; index < logging::kKindCount; ++index)
     {
-        EXPECT_EQ(static_cast<logging::Severity>(index), records[static_cast<size_t>(index)].severity);
+        EXPECT_EQ(static_cast<logging::Kind>(index), records[static_cast<size_t>(index)].kind);
     }
     EXPECT_EQ("fatal", records.back().message);
 }
 
-TEST(AlogTest, NamedMacroUsesTheGivenLoggerAndSeverity)
+TEST(AlogTest, NamedStreamIsProgrammaticBecauseNoMacroNamesALogger)
 {
-    const auto capture = configure_capture(logging::Severity::Trace);
-    ALOG_NAMED("dds", logging::Severity::Error) << "reader timeout";
+    // A named logger is reached through the LogStream class - the path astra_rcl's
+    // LogSink bridge takes - and there is no macro for it any more.
+    const auto capture = configure_capture(logging::Kind::Trace);
+    logging::LogStream(logging::Kind::Error, __FILE__, __LINE__, __builtin_FUNCTION(), "dds") << "reader timeout";
     const std::vector<logging::LogRecord> records = capture->records();
     ASSERT_EQ(1u, records.size());
     EXPECT_STREQ("dds", records.front().logger_name);
-    EXPECT_EQ(logging::Severity::Error, records.front().severity);
+    EXPECT_EQ(logging::Kind::Error, records.front().kind);
     EXPECT_EQ("reader timeout", records.front().message);
 }
 
-TEST(AlogTest, NamedMacroHonoursThatLoggersOwnLevel)
+TEST(AlogTest, NamedStreamHonoursThatLoggersOwnLevel)
 {
-    const auto capture = configure_capture(logging::Severity::Trace);
-    logging::get_logger("dds.quiet").set_level(logging::Severity::Fatal);
-    ALOG_NAMED("dds.quiet", logging::Severity::Error) << "suppressed by logger level";
+    const auto capture = configure_capture(logging::Kind::Trace);
+    logging::get_logger("dds.quiet").set_level(logging::Kind::Fatal);
+    logging::LogStream(logging::Kind::Error, __FILE__, __LINE__, __builtin_FUNCTION(), "dds.quiet")
+        << "suppressed by logger level";
     EXPECT_EQ(0u, capture->count());
 }
 
 TEST(AlogTest, MacroIsAnExpressionSoIfElseNeedsNoBraces)
 {
-    const auto capture = configure_capture(logging::Severity::Trace);
+    const auto capture = configure_capture(logging::Kind::Trace);
     int branch = 0;
     if (branch == 0)
         ALOGI << "then";
@@ -138,7 +167,7 @@ TEST(AlogTest, MacroIsAnExpressionSoIfElseNeedsNoBraces)
 
 TEST(AlogTest, RecordAfterShutdownIsDroppedInsteadOfCrashing)
 {
-    const auto capture = configure_capture(logging::Severity::Trace);
+    const auto capture = configure_capture(logging::Kind::Trace);
     ALOGI << "before shutdown";
     ASSERT_EQ(1u, capture->count());
     logging::shutdown();
@@ -151,7 +180,7 @@ TEST(AlogTest, RecordAfterShutdownIsDroppedInsteadOfCrashing)
 
 TEST(AlogTest, EmptyStatementStillEmitsAnEmptyMessage)
 {
-    const auto capture = configure_capture(logging::Severity::Info);
+    const auto capture = configure_capture(logging::Kind::Info);
     ALOGI;
     ASSERT_EQ(1u, capture->count());
     EXPECT_EQ("", capture->records().front().message);

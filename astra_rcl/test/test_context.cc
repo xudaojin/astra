@@ -29,7 +29,7 @@
 #include "astra/rcl/subscription.hpp"
 #include "astra/rcl/types.hpp"
 
-#include "protobuf_type_support.hpp"
+#include "idl_type_support.hpp"
 #include "rcl_test_support.hpp"
 
 namespace
@@ -78,7 +78,7 @@ TEST(InitOptions, DefaultsAndFini)
     astra_rcl_init_options_t options;
     std::memset(&options, 0xAB, sizeof(options));
     ASSERT_EQ(ASTRA_RCL_RET_OK, astra_rcl_init_options_init(&options));
-    EXPECT_STREQ("cyclonedds", options.backend_name);
+    EXPECT_STREQ(ASTRA_RCL_DEFAULT_BACKEND_NAME, options.backend_name);
     EXPECT_EQ(nullptr, options.backend_library_path);
     EXPECT_EQ(0U, options.domain_id);
 
@@ -153,7 +153,7 @@ TEST_F(ContextTest, NodeFiniFinishesItsEntities)
         << LastError();
 
     GearReport message;
-    message.set_gear(3);
+    message.gear = 3;
     ASSERT_EQ(ASTRA_RCL_RET_OK, astra_rcl_publish(&publisher_, &message)) << LastError();
 
     ASSERT_EQ(ASTRA_RCL_RET_OK, astra_rcl_node_fini(&node_));

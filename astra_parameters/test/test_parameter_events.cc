@@ -33,7 +33,8 @@
 
 #include "astra/parameters/parameter_server.hpp"
 #include "parameter_dds_support.hpp"
-#include "parameter_events.pb.h"
+
+#include "astra_parameters_v1_ParameterEvent.hpp"
 
 namespace
 {
@@ -124,11 +125,11 @@ namespace
     {
         for (const ParameterEvent& event : events)
         {
-            for (int index = 0; index < event.new_parameters_size(); ++index)
+            for (const NewParameter& entry : event.new_parameters)
             {
-                if (event.new_parameters(index).name() == name)
+                if (entry.name == name)
                 {
-                    return &event.new_parameters(index);
+                    return &entry;
                 }
             }
         }
@@ -139,22 +140,22 @@ namespace
     {
         for (const ParameterEvent& event : events)
         {
-            for (int index = 0; index < event.changed_parameters_size(); ++index)
+            for (const ChangedParameter& entry : event.changed_parameters)
             {
-                if (event.changed_parameters(index).name() == name)
+                if (entry.name == name)
                 {
-                    return &event.changed_parameters(index);
+                    return &entry;
                 }
             }
         }
         return nullptr;
     }
 
-    const ParameterEvent* FindEventWithChangedCount(const std::vector<ParameterEvent>& events, int count)
+    const ParameterEvent* FindEventWithChangedCount(const std::vector<ParameterEvent>& events, std::size_t count)
     {
         for (const ParameterEvent& event : events)
         {
-            if (event.changed_parameters_size() == count)
+            if (event.changed_parameters.size() == count)
             {
                 return &event;
             }
@@ -166,9 +167,9 @@ namespace
     {
         for (const ParameterEvent& event : events)
         {
-            for (int index = 0; index < event.deleted_parameters_size(); ++index)
+            for (const DeletedParameter& entry : event.deleted_parameters)
             {
-                if (event.deleted_parameters(index).name() == name)
+                if (entry.name == name)
                 {
                     return &event;
                 }
@@ -196,71 +197,75 @@ namespace
         return ParameterValue();
     }
 
-    void ExpectProtoValue(const astra::parameters::v1::ParameterValue& proto, const ParameterValue& expected)
+    /// The wire value of one parameter: the type tag says which sequence carries it, and
+    /// a scalar is one element. bool_values is sequence<boolean> (std::vector<bool>), so a
+    /// bool is compared as itself (docs/design/astra_parameters.md §3.5.1).
+    void ExpectEventValue(const astra::parameters::v1::ParameterValue& event, const ParameterValue& expected)
     {
+        using WireType = astra::parameters::v1::ParameterType;
         switch (expected.type())
         {
         case ParameterType::kBool:
-            EXPECT_EQ(proto.type(), astra::parameters::v1::PARAMETER_TYPE_BOOL);
-            ASSERT_EQ(proto.bool_values_size(), 1);
-            EXPECT_EQ(proto.bool_values(0), expected.as_bool());
+            EXPECT_EQ(event.type, WireType::PARAMETER_TYPE_BOOL);
+            ASSERT_EQ(event.bool_values.size(), 1U);
+            EXPECT_EQ(static_cast<bool>(event.bool_values[0]), expected.as_bool());
             return;
         case ParameterType::kInt64:
-            EXPECT_EQ(proto.type(), astra::parameters::v1::PARAMETER_TYPE_INT64);
-            ASSERT_EQ(proto.int64_values_size(), 1);
-            EXPECT_EQ(proto.int64_values(0), expected.as_int64());
+            EXPECT_EQ(event.type, WireType::PARAMETER_TYPE_INT64);
+            ASSERT_EQ(event.int64_values.size(), 1U);
+            EXPECT_EQ(event.int64_values[0], expected.as_int64());
             return;
         case ParameterType::kDouble:
-            EXPECT_EQ(proto.type(), astra::parameters::v1::PARAMETER_TYPE_DOUBLE);
-            ASSERT_EQ(proto.double_values_size(), 1);
-            EXPECT_DOUBLE_EQ(proto.double_values(0), expected.as_double());
+            EXPECT_EQ(event.type, WireType::PARAMETER_TYPE_DOUBLE);
+            ASSERT_EQ(event.double_values.size(), 1U);
+            EXPECT_DOUBLE_EQ(event.double_values[0], expected.as_double());
             return;
         case ParameterType::kString:
-            EXPECT_EQ(proto.type(), astra::parameters::v1::PARAMETER_TYPE_STRING);
-            ASSERT_EQ(proto.string_values_size(), 1);
-            EXPECT_EQ(proto.string_values(0), expected.as_string());
+            EXPECT_EQ(event.type, WireType::PARAMETER_TYPE_STRING);
+            ASSERT_EQ(event.string_values.size(), 1U);
+            EXPECT_EQ(event.string_values[0], expected.as_string());
             return;
         case ParameterType::kBoolArray:
             {
-                EXPECT_EQ(proto.type(), astra::parameters::v1::PARAMETER_TYPE_BOOL_ARRAY);
+                EXPECT_EQ(event.type, WireType::PARAMETER_TYPE_BOOL_ARRAY);
                 const std::vector<bool> values = expected.as_bool_array();
-                ASSERT_EQ(proto.bool_values_size(), static_cast<int>(values.size()));
+                ASSERT_EQ(event.bool_values.size(), values.size());
                 for (std::size_t index = 0; index < values.size(); ++index)
                 {
-                    EXPECT_EQ(proto.bool_values(static_cast<int>(index)), values[index]);
+                    EXPECT_EQ(static_cast<bool>(event.bool_values[index]), values[index]);
                 }
                 return;
             }
         case ParameterType::kInt64Array:
             {
-                EXPECT_EQ(proto.type(), astra::parameters::v1::PARAMETER_TYPE_INT64_ARRAY);
+                EXPECT_EQ(event.type, WireType::PARAMETER_TYPE_INT64_ARRAY);
                 const std::vector<std::int64_t> values = expected.as_int64_array();
-                ASSERT_EQ(proto.int64_values_size(), static_cast<int>(values.size()));
+                ASSERT_EQ(event.int64_values.size(), values.size());
                 for (std::size_t index = 0; index < values.size(); ++index)
                 {
-                    EXPECT_EQ(proto.int64_values(static_cast<int>(index)), values[index]);
+                    EXPECT_EQ(event.int64_values[index], values[index]);
                 }
                 return;
             }
         case ParameterType::kDoubleArray:
             {
-                EXPECT_EQ(proto.type(), astra::parameters::v1::PARAMETER_TYPE_DOUBLE_ARRAY);
+                EXPECT_EQ(event.type, WireType::PARAMETER_TYPE_DOUBLE_ARRAY);
                 const std::vector<double> values = expected.as_double_array();
-                ASSERT_EQ(proto.double_values_size(), static_cast<int>(values.size()));
+                ASSERT_EQ(event.double_values.size(), values.size());
                 for (std::size_t index = 0; index < values.size(); ++index)
                 {
-                    EXPECT_DOUBLE_EQ(proto.double_values(static_cast<int>(index)), values[index]);
+                    EXPECT_DOUBLE_EQ(event.double_values[index], values[index]);
                 }
                 return;
             }
         case ParameterType::kStringArray:
             {
-                EXPECT_EQ(proto.type(), astra::parameters::v1::PARAMETER_TYPE_STRING_ARRAY);
+                EXPECT_EQ(event.type, WireType::PARAMETER_TYPE_STRING_ARRAY);
                 const std::vector<std::string> values = expected.as_string_array();
-                ASSERT_EQ(proto.string_values_size(), static_cast<int>(values.size()));
+                ASSERT_EQ(event.string_values.size(), values.size());
                 for (std::size_t index = 0; index < values.size(); ++index)
                 {
-                    EXPECT_EQ(proto.string_values(static_cast<int>(index)), values[index]);
+                    EXPECT_EQ(event.string_values[index], values[index]);
                 }
                 return;
             }
@@ -358,16 +363,15 @@ namespace
         const std::vector<ParameterEvent> declared_events = collector.Snapshot();
         for (const ParameterEvent& event : declared_events)
         {
-            if (event.new_parameters_size() == 0)
+            if (event.new_parameters.size() == 0)
             {
                 continue;
             }
-            EXPECT_EQ(event.changed_parameters_size(), 0);
-            EXPECT_EQ(event.deleted_parameters_size(), 0);
-            for (int index = 0; index < event.new_parameters_size(); ++index)
+            EXPECT_EQ(event.changed_parameters.size(), 0);
+            EXPECT_EQ(event.deleted_parameters.size(), 0);
+            for (const NewParameter& entry : event.new_parameters)
             {
-                const NewParameter& entry = event.new_parameters(index);
-                ExpectProtoValue(entry.value(), ExpectedValue(declared, entry.name()));
+                ExpectEventValue(entry.value, ExpectedValue(declared, entry.name));
             }
         }
 
@@ -391,15 +395,15 @@ namespace
         const std::vector<ParameterEvent> changed_events = collector.Snapshot();
         const ParameterEvent* batch = FindEventWithChangedCount(changed_events, 8);
         ASSERT_NE(batch, nullptr);
-        EXPECT_EQ(batch->new_parameters_size(), 0);
-        EXPECT_EQ(batch->deleted_parameters_size(), 0);
-        ASSERT_EQ(batch->changed_parameters_size(), static_cast<int>(updates.size()));
-        for (int index = 0; index < batch->changed_parameters_size(); ++index)
+        EXPECT_EQ(batch->new_parameters.size(), 0);
+        EXPECT_EQ(batch->deleted_parameters.size(), 0);
+        ASSERT_EQ(batch->changed_parameters.size(), updates.size());
+        for (std::size_t index = 0; index < batch->changed_parameters.size(); ++index)
         {
-            const ChangedParameter& entry = batch->changed_parameters(index);
-            EXPECT_EQ(entry.name(), updates[static_cast<std::size_t>(index)].name);
-            ExpectProtoValue(entry.value(), updates[static_cast<std::size_t>(index)].value);
-            EXPECT_NE(FindChanged(changed_events, entry.name()), nullptr);
+            const ChangedParameter& entry = batch->changed_parameters[index];
+            EXPECT_EQ(entry.name, updates[index].name);
+            ExpectEventValue(entry.value, updates[index].value);
+            EXPECT_NE(FindChanged(changed_events, entry.name), nullptr);
         }
 
         // Removal is its own group.
@@ -411,10 +415,10 @@ namespace
         const std::vector<ParameterEvent> deleted_events = collector.Snapshot();
         const ParameterEvent* removal = FindDeleted(deleted_events, "mode");
         ASSERT_NE(removal, nullptr);
-        EXPECT_EQ(removal->new_parameters_size(), 0);
-        EXPECT_EQ(removal->changed_parameters_size(), 0);
-        ASSERT_EQ(removal->deleted_parameters_size(), 1);
-        EXPECT_EQ(removal->deleted_parameters(0).name(), "mode");
+        EXPECT_EQ(removal->new_parameters.size(), 0);
+        EXPECT_EQ(removal->changed_parameters.size(), 0);
+        ASSERT_EQ(removal->deleted_parameters.size(), 1);
+        EXPECT_EQ(removal->deleted_parameters[0].name, "mode");
 
         // Enabling twice on the same topic is idempotent; another topic is refused.
         server.enable_parameter_events();

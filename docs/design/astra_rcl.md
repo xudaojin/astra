@@ -77,8 +77,10 @@ include/astra/rcl/type_support.hpp 里的四个函数指针 + 两个字符串。
   astra::rmw::SerializedMessage 的 std::vector<uint8_t> 上（一次拷贝）。这一层拷贝是
   C ABI（调用方分配器）与 rmw（C++ 容器）的必然边界，不在热路径上。
 
-测试侧由 test/protobuf_type_support.hpp 手写这个桥（真 Protobuf 类 → 四个 C 函数），
-这正是 rclcpp 将来要做的事，也顺带证明桥足够用。
+测试侧由 test/idl_type_support.hpp 手写这个桥（astra_idl 生成的 IDL 类型 → 五个 C 函数），
+这正是绑定层要做的事，也顺带证明桥足够用：类型来自 test/idl/rcl_test.idl，它的 XCDR1 码器
+只通过 `IdlTypeSupportOps` 表到达测试翻译单元（S6 之前这里是 protoc 生成的 `rcl_test.pb.*`
+与 `ProtobufTypeSupport`）。
 
 ### 2.3 为什么 Timer 依赖 astra_clock，边界在哪
 
@@ -233,12 +235,26 @@ astra_rcl_init_options_t：backend_name（NULL 或空 ⇒ "cyclonedds"）、back
 |-------------------------------------------|---------------------------------------------------------------------------------|---------------------------------------------------------------------------------------------------|------------------------------------------------------------------------------------------------------|
 | publisher_init(pub, node, ts, topic, qos) | 句柄零初始化；node 存活；ts 合法；topic 非空、不超过 255 字节、不以 '/' 结尾（缺省补前导 '/'）；qos 可为 NULL（⇒ 默认） | 后端侧 writer 已建，type identity（type_name + schema_hash）已注册                                           | INVALID_ARGUMENT、NOT_INITIALIZED、ALREADY_INITIALIZED、QOS_INCOMPATIBLE、ALREADY_EXISTS、BAD_ALLOC、ERROR |
 | publish(pub, message)                     | message 是该 publisher 类型对应的消息对象（任意 void*，由 ts->serialize 解释）                     | 字节交给传输层；无匹配订阅者时静默丢弃（不阻塞）；序列化缓冲在返回前释放                                                              | INVALID_ARGUMENT（句柄有效但 message 为 NULL）、NOT_INITIALIZED、SERIALIZE_FAILED、QOS_INCOMPATIBLE、ERROR       |
+| publish_serialized(pub, bytes, size)      | bytes 非 NULL，或 size == 0（零字节是合法消息）；**其余同 publish**，只是不再调用 ts->serialize  | 同一份信封（type_name + schema_hash 取 publisher 自己的身份）、同一个序号计数器；字节原样交给传输层，rcl 不做任何布局校验（它不知道类型）           | INVALID_ARGUMENT（bytes 为 NULL 而 size > 0，见下）、NOT_INITIALIZED、BAD_ALLOC、QOS_INCOMPATIBLE、ERROR                     |
 | publisher_fini                            | —                                                                               | 释放 writer；幂等（已被 node_fini 关掉也是 OK）                                                                | INVALID_ARGUMENT（null）                                                                               |
 | publisher_get_topic_name                  | —                                                                               | 规范化后的 topic                                                                                       | 未初始化 ⇒ NULL                                                                                          |
 | publisher_get_matched_subscriptions(pub)  | —                                                                               | 中间件当前报告的**已匹配对端订阅数**（直接转发 rmw 的 `Publisher::MatchedSubscriptions()`）；快照；**不含进程内直投订阅**（直投不创建中间件订阅） | 查询类接口：null 或未初始化 ⇒ 返回 **0** 并设置 error state，不返回错误码（与其它 getter 同形）                                    |
 
 **检查顺序（契约）**：先看对象状态，再看参数。因此「未初始化句柄 + NULL message」返回
 NOT_INITIALIZED，「已初始化句柄 + NULL message」返回 INVALID_ARGUMENT。
+
+**为什么有两条 publish**：一条给「编译期有类型」的调用方（C++ / 生成代码），一条给
+「运行期只有字节」的调用方（Python 客户端、诊断与回放工具）。两者**不是并列的两条语义**：
+publish 就是「先 serialize 再 publish_serialized」，共用同一个信封、同一个序号、同一把锁，
+所以两条路径写出的样本在对端看来完全一样（docs/design/astra_rclpy.md §3）。
+
+**type guard 不被绕过**：publish_serialized 没有「type_name/schema_hash 参数」，字节只能以
+**调用方自己 publisher 的身份**上线；订阅侧的 rcl 校验（§3.7）照旧。因此一个进程无法借这条
+路径冒充别人的类型，能走到这里就说明它本来就持有那个类型的 publisher。
+参数检查放在对象状态之后：
+「已关闭句柄 + NULL bytes」返回 NOT_INITIALIZED，「存活句柄 + NULL bytes 且 size > 0」返回
+INVALID_ARGUMENT（这种情况在 ABI 内就是越界读，必须拒绝），「存活句柄 + NULL bytes 且 size == 0」
+是合法的空消息。
 
 ### 3.7 subscription.hpp
 
@@ -344,6 +360,85 @@ astra_rcl_ret_t astra_rcl_timer_init(astra_rcl_timer_t* timer,
 | is_ready / time_until_next / reset | 任意线程（内部互斥，快照语义）                                                                                    |
 | *_fini                             | 与同一对象上的其它调用并发**不允许**（文档化的调用方责任）                                                                    |
 
+### 3.14 图查询与字节级取样（graph.hpp / sample.hpp）
+
+本版新增两个头文件，都是**纯追加**：既有函数签名、语义、结构体布局一律不变。
+
+#### 3.14.1 为什么挂在 `astra_rcl_context_t` 上
+
+图查询由"调用者所在 participant"回答，而 participant 自己就在图里。一个"专门用来看图"的
+新 participant 会让 `get_participants()` 永远多 1、`count_endpoints()` 把工具自己的端点算进去。
+所以四个查询的入参都是 `const astra_rcl_context_t*`：用谁的图就用谁的 participant，
+"域里有多少 participant"因此可以原样回答。
+
+#### 3.14.2 四个查询
+
+```c
+astra_rcl_ret_t astra_rcl_get_topic_names_and_types(const astra_rcl_context_t*, astra_rcl_topic_names_and_types_t*);
+astra_rcl_ret_t astra_rcl_count_endpoints(const astra_rcl_context_t*, const char* topic, size_t* publishers, size_t* subscribers);
+astra_rcl_ret_t astra_rcl_get_participants(const astra_rcl_context_t*, astra_rcl_string_array_t* guids);
+astra_rcl_ret_t astra_rcl_get_endpoint_info(const astra_rcl_context_t*, const char* topic, astra_rcl_endpoint_info_array_t* endpoints);
+```
+
+语义与 `astra::rmw::Participant` 的四个方法**逐条对齐**（`astra_rmw/include/astra/rmw/participant.hpp`）：
+
+| 情况 | 行为 |
+| --- | --- |
+| 域里什么都没有 | `ASTRA_RCL_RET_OK` + 空数组（"没有"是答案，不是 `NOT_FOUND`） |
+| 后端没实现该查询（`rmw kUnsupported`） | `ASTRA_RCL_RET_UNSUPPORTED`，绝不假装知道域内容 |
+| context 未初始化/已 shutdown | `ASTRA_RCL_RET_NOT_INITIALIZED` |
+| 后端报错 | `FromRmwResult()` 映射（`kBackendFailure` → `ASTRA_RCL_RET_ERROR`），错误串带 `astra_rmw:` 细节 |
+| 查询成功 | 出参**先清空**再填充：上一次调用的结果不会残留 |
+
+#### 3.14.3 内存归属（调用方释放）
+
+```c
+struct astra_rcl_string_array_t { char** data; size_t size; size_t capacity; astra_rcl_allocator_t allocator; };
+struct astra_rcl_topic_names_and_types_t { astra_rcl_string_array_t names, type_names, schema_hashes; };
+struct astra_rcl_endpoint_info_t { char* guid; bool is_publisher; char* type_name; char* schema_hash; };
+struct astra_rcl_endpoint_info_array_t { astra_rcl_endpoint_info_t* data; size_t size; astra_rcl_allocator_t allocator; };
+```
+
+规则与既有的 `astra_rcl_serialized_message_t` 完全一致：
+
+1. 调用方先 `*_init(&out, allocator)`（`allocator` 为 null 表示进程默认分配器）；
+2. rcl 用**这个** allocator 分配数组、字符串与记录，调用方不需要、也不能逐条 free；
+3. 调用方最后 `*_fini(&out)` 一次性全部释放，`fini` 幂等（第二次调用、对全零结构体都返回 OK）；
+4. `init` 一个仍然有内容的数组返回 `ASTRA_RCL_RET_INVALID_STATE`（避免静默泄漏）；
+5. 结果**不与 context 同寿命**：读完之后 context 关了也不影响已拷贝出来的字符串。
+
+`astra_rcl_topic_names_and_types_t` 的三个数组**等长且按下标对齐**（本栈一个 topic 只有一个业务类型）；
+`schema_hashes[i]` 可能是空串（对端没写 USER_DATA），`type_names[i]` 此时是后端看到的 vendor 类型名。
+
+#### 3.14.4 字节级取样（`astra_rcl_take_serialized`）
+
+`astra_rcl_take()` 是"带类型的读者"：它把 bytes 反序列化进调用方的消息，因此**编译期**就得知道类型。
+诊断工具往往只有运行期才知道类型（从图里查），于是 `sample.hpp` 提供另一半：
+
+```c
+struct astra_rcl_sample_t {
+    char* type_name; char* schema_hash;          /* 信封里的业务身份，本结构体拥有 */
+    int64_t sequence_number; int64_t stamp_sec; uint32_t stamp_nanosec;
+    astra_rcl_serialized_message_t payload;      /* 本结构体拥有 */
+};
+astra_rcl_ret_t astra_rcl_take_serialized(astra_rcl_subscription_t*, astra_rcl_sample_t*, bool* taken);
+```
+
+- 订阅对象仍是 `astra_rcl_subscription_init()` 建的普通读者，只是**从不调用** `deserialize`；
+  因此消息类型的 vtable 里 `create_message`/`deserialize` 可以为"拒绝"占位实现
+  （`astra_rclcpp` 的 `SerializedSubscription` 就是这么做的）。
+- `rcl` 的类型守卫照旧生效：`type_name`/`schema_hash` 与订阅不一致的样本被丢弃并报
+  `ASTRA_RCL_RET_MESSAGE_TYPE_MISMATCH`（`*taken=false`），外来字节永不外泄。
+- `sample` 在写入前先清空（释放上一次的字符串与 payload，保留 allocator），所以忘记 fini
+  不会让旧数据"粘"到新样本上；`astra_rcl_sample_fini()` 幂等。
+- 空队列 = `ASTRA_RCL_RET_OK` + `*taken == false`；分配失败 = `ASTRA_RCL_RET_BAD_ALLOC`。
+
+#### 3.14.5 明确不做的事
+
+- 不给远端端点 QoS（DDS builtin 视图里没有，编造比空着更糟）；
+- 不给节点名 / pid / host（那是 `astra_rclcpp` 的 `/astra/discovery_info`，D19 的分工）；
+- 不做"等到达标"的语义：超时策略属于调用方（工具用 `--timeout-ms` 轮询）。
+
 ## 4. 内部结构
 
 ### 4.1 文件划分
@@ -428,8 +523,9 @@ init 时立刻用 `context->participant()` 建好底层 wait set，并持有 con
    --> Sink 列表（默认 ConsoleSink(stderr)）
 ```
 
-- severity 映射：0 → DEBUG、1 → INFO、2 → WARN、3 及以上 → ERROR；用 ALOG_NAMED 走 astra_logging
-  的**标准记录格式**（时间戳、级别、pid:tid、file:line、logger、文本），而不是手搓结构体。
+- 后端 level 映射：0 → DEBUG、1 → INFO、2 → WARN、3 及以上 → ERROR；用 `LogStream`（流式接口的
+  程序化构造，带后端名走具名 logger）**标准行格式**（时间戳、Level、进程名、消息，可选 File Context /
+  Function Name），而不是手搓结构体；kind 与 logger 名都是运行时值，六个用户宏只覆盖默认 logger 的固定档位（D24）。
 - **无悬挂风险**：LogSink::user_data 指向 BackendSupply::Entry::name（进程生命周期稳定的
   std::string），而不是 ContextState。因此即使第一个 context 先 shutdown、第二个 context 还在用
   同一个后端，后端也不会回调到已释放的对象。
@@ -486,7 +582,15 @@ publish(pub, msg):
   lock(pub.mutex); if (!writer) NOT_INITIALIZED
   serialized = {}; serialized.allocator = 默认分配器
   ts->serialize(msg, &serialized, &serialized.allocator)  --false--> SERIALIZE_FAILED（不发送）
-  out.type_name / out.schema_hash = ts 的副本
+  --> Deliver(bytes, size)                     （下面第 3 行起到末尾，两条路径共用）
+
+publish_serialized(pub, bytes, size):
+  if (bytes == NULL && size > 0) INVALID_ARGUMENT
+  lock(pub.mutex); if (!writer) NOT_INITIALIZED
+  --> Deliver(bytes, size)
+
+Deliver(bytes, size):
+  out.type_name / out.schema_hash = ts 的副本（publisher 自己的身份，调用方给不了）
   out.payload = copy(serialized.buffer, serialized.size)   （size 为 0 时不 assign）
   out.sequence_number = ++seq；out.stamp = rcutils 墙钟
   fini(serialized)                                          （RAII 守卫，异常路径同样释放）
@@ -595,8 +699,8 @@ NodeState::Close 先放自己的锁、再挨个关子实体；ContextState::Clos
 - astra_rcl/** 零改动，不需要重新编译 libastra_rcl.so；
 - rcl 不 include 具体类型的头文件，也不链接 Protobuf —— 由「本模块的 ldd 里没有 protobuf」和
   「grep typesupport/protobuf 在 astra_rcl/src 与 include 下无命中」两条静态检查守住；
-- 护栏：test/protobuf_type_support.hpp 用**真 Protobuf 类**手写这个桥；一旦 vtable 的语义不够用，
-  这个文件会先编译不过。
+- 护栏：test/idl_type_support.hpp 用**真生成的 IDL 类型**手写这个桥（S6 起不再有 protoc 产物）；
+  一旦 vtable 的语义不够用，这个文件会先编译不过。
 
 ### 6.2 新增一个后端（**不改本模块任何代码**）
 
@@ -632,8 +736,8 @@ options.backend_name = "<name>" 加 options.backend_library_path，或者把库�
 | astra_rcl.wait_set      | test/test_wait_set.cc        | 12       | 上限、重复、(0,0)、null context 的拒绝；**超时返回 TIMEOUT 且 error state 为空**；有数据唤醒；**绑定前触发不丢**；**另一个线程触发能释放阻塞的 wait**；一次触发只唤醒一次 wait；并发 wait ⇒ INVALID_STATE；clear 之后超时、可重新加入；guard 占用上限；空 wait set 的无限等待被拒；**只有 guard condition 的 wait set：先超时、再被另一个线程 trigger 唤醒、唤醒后边沿被消费**；**另一个 context 的实体被拒**；fini 幂等且不影响实体            |
 | astra_rcl.publisher     | test/test_publisher.cc       | 2        | **已匹配订阅数**：null 与未初始化句柄 ⇒ 0 且 error state 有内容；同 topic 的对端订阅 ⇒ 1（另一 topic 的订阅不计）；对端 fini 后回落到 0；publisher fini 后 ⇒ 0 + error state                                                                                                                                                                              |
 | astra_rcl.timer         | test/test_timer.cc           | 8        | 参数校验（NULL callback、非正周期、坏 clock）；到期前后的 is_ready；call 只触发一次并重置 deadline；早调是空操作；reset 从 now 重新计时且不回调；time_until_next；默认时钟（SteadyClock）已上弦且单调；重复 init、幂等 fini、fini 之后的行为                                                                                                                                          |
-| astra_rcl.e2e           | test/test_e2e.cc             | 4        | **真实 Cyclone 后端加真 Protobuf 消息的逐字段往返**（string / double / int64 / repeated / bytes，含 NUL 字节）；**QoS 真的到了后端**（best-effort writer 配 reliable reader 永不匹配，同一个 writer 的 best-effort reader 正常收到）；history depth 与 lifespan 被接受且实体可用；**真实后端上 `publisher_get_matched_subscriptions` 从 0 经发现变为 ≥1（2 s 预算），对端 fini 后回落 0** |
-| astra_rcl.log_sink      | test/test_log_sink.cc        | 2        | **后端诊断经 LogSink 进入本进程注册的 `OstreamSink`**（直接断言 sink 里的记录行：[WARN]、[astra.rcl.rmw.cyclonedds]、schema 不匹配文本），同一记录也出现在第二个 sink（ConsoleSink/stderr）上，且 `statistics().written` 增长；失败的 init 不留下半配置的桥                                                                                                                   |
+| astra_rcl.e2e           | test/test_e2e.cc             | 4        | **真实 Cyclone 后端加真 IDL 消息的逐字段往返**（string / double / int64 / repeated / bytes，含 NUL 字节）；**QoS 真的到了后端**（best-effort writer 配 reliable reader 永不匹配，同一个 writer 的 best-effort reader 正常收到）；history depth 与 lifespan 被接受且实体可用；**真实后端上 `publisher_get_matched_subscriptions` 从 0 经发现变为 ≥1（2 s 预算），对端 fini 后回落 0** |
+| astra_rcl.log_sink      | test/test_log_sink.cc        | 2        | **后端诊断经 LogSink 进入本进程注册的 `OstreamSink`**（该用例用 `set_formatter` 把 level 与 logger 名放进行里——`{logger}` 占位符已随 D24 删除，默认行只有 Timestamp/Level/ProgressName/Message——然后断言记录行里的 [WARN]、[astra.rcl.rmw.<backend>] 与 schema 不匹配文本），同一记录也出现在第二个 sink（ConsoleSink/stderr）上，且 `statistics().written` 增长；失败的 init 不留下半配置的桥 |
 | astra_rcl.c_consumer    | test/c_consumer.c            | 1（进程退出码） | **C 编译器**编出来的程序走完 context → node → publisher → publish → wait_set(init/add/wait) → subscription → take → fini → shutdown，消息是纯 C 的 struct                                                                                                                                                                       |
 | astra_rcl.abi_exports   | test/check_abi_exports.cmake | 1        | nm -D --defined-only 的全部符号以 astra_rcl_ 开头，且数量不少于 40                                                                                                                                                                                                                                                            |
 

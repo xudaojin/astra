@@ -38,11 +38,11 @@ namespace astra
 
             bool ParticipantState::MarkWarningLocked(const std::string& key) { return warned.insert(key).second; }
 
-            void ParticipantState::Log(int severity, const std::string& message) const
+            void ParticipantState::Log(int level, const std::string& message) const
             {
                 if (log_sink.log != nullptr)
                 {
-                    log_sink.log(log_sink.user_data, severity, message.c_str());
+                    log_sink.log(log_sink.user_data, level, message.c_str());
                 }
             }
 

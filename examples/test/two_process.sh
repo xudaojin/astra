@@ -2,6 +2,11 @@
 # Runs the example publisher and subscriber as two OS processes and fails unless a
 # message really crossed the process boundary.
 #
+# The payload type is astra::demo::strings::StringData, generated from
+# examples/idl/std_string.idl (the IDL path). The asserted strings are the ones the
+# examples print, and the IDL switch did not change them: what changed is the type on
+# the wire, not the log text.
+#
 # usage: two_process.sh <subscriber-binary> <publisher-binary> [domain-id] [samples]
 
 set -euo pipefail

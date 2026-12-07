@@ -131,3 +131,58 @@ TEST(TopicNaming, IsDeterministicAndToleratesAnEmptySchemaHash)
     ASSERT_TRUE(EncodeTopicName("/" + std::string(400, 'd'), "", &truncated));
     EXPECT_EQ(kTruncatedTopicPrefixLength + 2, truncated.size());
 }
+
+// The graph query reports user facing names, so the DDS name has to come back:
+// DecodeTopicName() is the inverse of EncodeTopicName() for every name it produces
+// (docs/design/astra_rmw_cyclonedds_cpp.md §4.3 (a)).
+TEST(TopicNaming, DecodesBackToTheCanonicalUserTopic)
+{
+    std::string decoded;
+    ASSERT_TRUE(astra::rmw::cyclonedds::DecodeTopicName("astra__vehicle__state", &decoded));
+    EXPECT_EQ("/vehicle/state", decoded);
+
+    ASSERT_TRUE(astra::rmw::cyclonedds::DecodeTopicName("astra__vehicle", &decoded));
+    EXPECT_EQ("/vehicle", decoded);
+
+    ASSERT_TRUE(astra::rmw::cyclonedds::DecodeTopicName("astra__a__b__c", &decoded));
+    EXPECT_EQ("/a/b/c", decoded);
+
+    // Both encodings of one logical topic decode to the same canonical form.
+    std::string from_plain;
+    std::string from_encoded;
+    ASSERT_TRUE(EncodeTopicName("vehicle/state", kSchemaHash, &from_plain));
+    ASSERT_TRUE(EncodeTopicName("/vehicle/state", kSchemaHash, &from_encoded));
+    EXPECT_EQ(from_plain, from_encoded);
+    ASSERT_TRUE(astra::rmw::cyclonedds::DecodeTopicName(from_encoded, &decoded));
+    EXPECT_EQ("/vehicle/state", decoded);
+
+    // A single underscore is data, only the doubled one is a segment separator.
+    ASSERT_TRUE(astra::rmw::cyclonedds::DecodeTopicName("astra__a_b__c", &decoded));
+    EXPECT_EQ("/a_b/c", decoded);
+
+    // What cannot come back exactly is documented: a literal "__" in a segment and a name
+    // that had to be truncated both decode to a stable, unique, but different string.
+    ASSERT_TRUE(EncodeTopicName("/a__b", kSchemaHash, &decoded));
+    EXPECT_EQ("astra__a__b", decoded) << "the encoder maps it onto the nested name on purpose";
+    ASSERT_TRUE(astra::rmw::cyclonedds::DecodeTopicName(decoded, &decoded));
+    EXPECT_EQ("/a/b", decoded) << "decoding yields the canonical form, not the original spelling";
+}
+
+TEST(TopicNaming, RejectsNamesOutsideTheProtocolNamespace)
+{
+    std::string out = "untouched";
+    EXPECT_EQ(ErrorCode::kInvalidArgument, astra::rmw::cyclonedds::DecodeTopicName("vehicle__state", &out).code)
+        << "a name without the protocol prefix is not ours (a builtin topic, a foreign peer)";
+    EXPECT_EQ("untouched", out);
+
+    EXPECT_EQ(ErrorCode::kInvalidArgument, astra::rmw::cyclonedds::DecodeTopicName("DCPSPublication", &out).code);
+    EXPECT_EQ(ErrorCode::kInvalidArgument, astra::rmw::cyclonedds::DecodeTopicName("astra__", &out).code)
+        << "the prefix without a segment names nothing";
+    EXPECT_EQ("untouched", out);
+
+    const astra::rmw::Result null_out = astra::rmw::cyclonedds::DecodeTopicName("astra__x", nullptr);
+    EXPECT_EQ(ErrorCode::kInvalidArgument, null_out.code);
+    EXPECT_FALSE(null_out.message.empty());
+    EXPECT_EQ("untouched", out);
+}
+

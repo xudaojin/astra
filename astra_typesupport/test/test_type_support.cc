@@ -32,14 +32,14 @@ namespace
 
     using astra::typesupport::is_valid_schema_hash;
     using astra::typesupport::MessageDeleter;
-    using astra::typesupport::TypeSupport;
+    using astra::typesupport::TypeSupportHandle;
 
     constexpr const char kSampleTypeName[] = "astra.msg.v1.VehicleState";
     constexpr const char kSampleSchemaHash[] = "92ef11c1b9d65819860bd1e3d64d4bc1";
 
     /// Records the arguments of the hot path overload, so the vector convenience
     /// overload can be shown to forward them unchanged instead of copying.
-    class RecordingTypeSupport final : public TypeSupport
+    class RecordingTypeSupport final : public TypeSupportHandle
     {
     public:
         const char* type_name() const override { return kSampleTypeName; }
@@ -110,7 +110,7 @@ TEST(TypeSupportMatchesTest, ComparesOnlyTheArgumentsThatAreSpecified)
 TEST(TypeSupportDeserializeTest, VectorOverloadForwardsPointerAndSizeWithoutCopying)
 {
     RecordingTypeSupport recording;
-    const TypeSupport& support = recording;
+    const TypeSupportHandle& support = recording;
     const std::vector<std::uint8_t> buffer{1, 2, 3, 4};
     int message = 0;
 

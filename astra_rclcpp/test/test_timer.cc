@@ -29,7 +29,8 @@
 #include <string>
 
 #include "astra/clock/simulation_clock.hpp"
-#include "rclcpp_test.pb.h"
+#include "astra_test_rclcpp_v1_GearReport.hpp"
+#include "astra_test_rclcpp_v1_VehicleState.hpp"
 #include "rclcpp_test_support.hpp"
 
 namespace

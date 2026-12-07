@@ -106,7 +106,7 @@ astra_rmw_fastrtps_cpp ─┘
 
 | 头文件                                                 | 自包含        | 内容                                                                               | 实现                                                                                                |
 |-----------------------------------------------------|------------|----------------------------------------------------------------------------------|---------------------------------------------------------------------------------------------------|
-| `include/astra/rmw/types.hpp`                       | 是          | `SerializedMessage`、`ErrorCode`、`Result`、`TopicNameAndType`、`kBackendAbiVersion` | `src/types.cc`                                                                                    |
+| `include/astra/rmw/types.hpp`                       | 是          | `SerializedMessage`、`ErrorCode`、`Result`、`TopicNameAndType`、`EndpointCounts`、`ParticipantInfo`、`EndpointInfo`、`kBackendAbiVersion` | `src/types.cc`                                                                                    |
 | `include/astra/rmw/qos.hpp`                         | 是          | `Reliability`、`Durability`、`History`、`Liveliness`、`Qos`、`operator==`、`IsValid`   | `src/qos.cc`                                                                                      |
 | `include/astra/rmw/log_sink.hpp`                    | 是          | `LogSink`                                                                        | 纯结构体，无 `.cc`                                                                                      |
 | `include/astra/rmw/publisher.hpp`                   | 是          | `Publisher`                                                                      | `src/publisher.cc`（仅虚析构）                                                                          |
@@ -173,12 +173,36 @@ struct Result {
 
 ```cpp
 struct TopicNameAndType { std::string name; std::string type_name; std::string schema_hash; };
-constexpr std::uint32_t kBackendAbiVersion = 1;
+constexpr std::uint32_t kBackendAbiVersion = 2;   // 1 = 首个冻结版本；2 = 追加三个图查询（§3.11）
 ```
 
 - `name` 是**用户态** topic 名（`/vehicle/state`），不是厂商编码后的 `astra__vehicle__state`，
   这样调用方可以直接与自己传给 `CreatePublisher` 的字符串比较（`docs/02` §3 的命名规则是后端的内部事）。
 - `schema_hash` 允许为空，仅表示"后端此刻还学不到"（`docs/02` §7 的缓存缺失场景）。
+
+图查询的另外三个返回值（ABI 2，语义见 §3.11）：
+
+```cpp
+struct EndpointCounts {                     // topic 在域内的端点数量
+  std::size_t publishers{0};                // 写者
+  std::size_t subscribers{0};               // 读者
+};
+
+struct ParticipantInfo {                    // 域内的一个 participant
+  std::string guid;                         // 不透明、域内唯一；只定义相等与稳定性
+};
+
+struct EndpointInfo {                       // topic 的一个端点
+  std::string guid;                         // 端点身份（DDS GUID 的文本形式）
+  bool is_publisher{false};                 // true = 写者，false = 读者
+  std::string type_name;                    // 该端点承载的**业务类型**；学不到时为空
+  std::string schema_hash;                  // 该业务类型的 schema hash；没有时为空
+};
+```
+
+`EndpointInfo::type_name` 是这四个结构里唯一带业务类型的地方，也是"单信封线协议"必须
+付的代价：DDS 侧每个端点/主题的 `type_name` 都是 `astra::dds::WireMessage`，业务类型名
+只能由端点自己在发现数据里报出来（§3.11 第 3 条）。
 
 ### 3.3 `qos.hpp`——六个维度与合法性
 
@@ -219,12 +243,12 @@ bool IsValid(const Qos&, std::string* error);   // error 可空
 
 ```cpp
 struct LogSink {
-  void (*log)(void* user_data, int severity, const char* message) = nullptr;  // 可空 = 未安装
+  void (*log)(void* user_data, int level, const char* message) = nullptr;  // 可空 = 未安装
   void* user_data = nullptr;
 };
 ```
 
-- `severity`：`0=debug, 1=info, 2=warning, 3=error`（数值是契约，文案不是）。
+- `level`：`0=debug, 1=info, 2=warning, 3=error`（数值是契约，文案不是）。
 - 调用约定：由**产生诊断的那个线程同步调用**，且**不持锁**（后端必须先解锁再调，避免回调重入死锁）；
   `message` 只在本次调用内有效。
 - 未安装时后端**完全静默**（`docs/00` §3.1、D2），参考后端的 `WithoutASinkDroppedSamplesStaySilent` 用例守住这条。
@@ -281,8 +305,12 @@ class Participant {                                // src/participant.cc
                                     std::unique_ptr<Subscription>* out) = 0;
   virtual Result CreateWaitSet(std::unique_ptr<WaitSet>* out) = 0;
   virtual Result CreateGuardCondition(std::unique_ptr<GuardCondition>* out) = 0;
-  virtual Result GetTopicNamesAndTypes(std::vector<TopicNameAndType>* out) const = 0;
+  virtual Result GetTopicNamesAndTypes(std::vector<TopicNameAndType>* out) const = 0;  // 真实图，§3.11
   virtual const std::string& Domain() const = 0;
+  // ABI 2 追加，顺序在 Domain() 之后（§6.3）：
+  virtual Result CountEndpoints(const std::string& topic, EndpointCounts* counts) const;   // 默认 kUnsupported
+  virtual Result GetParticipants(std::vector<ParticipantInfo>* out) const;                 // 默认 kUnsupported
+  virtual Result GetEndpointInfo(const std::string& topic, std::vector<EndpointInfo>* out) const;  // 默认 kUnsupported
 };
 ```
 
@@ -303,7 +331,10 @@ class Participant {                                // src/participant.cc
 | `GuardCondition::Trigger`                                                                        | —                | 置位并唤醒所有监视它的 WaitSet；边沿语义（两次 Trigger = 一个待消费触发）                                       | `kNotInitialized`                                                                                                 |
 | `GuardCondition::TakeTrigger`                                                                    | —                | 消费一个待处理触发                                                                            | 不失败：无可消费或已销毁时返回 false                                                                                             |
 | `Participant::CreatePublisher` / `CreateSubscription` / `CreateWaitSet` / `CreateGuardCondition` | `out` 非空         | `*out` 为对象或 `nullptr`                                                                | `kInvalidArgument`（空 identity、非法 QoS、`capacity==0`、null out）、`kNotInitialized`、`kAlreadyExists`、`kBackendFailure` |
-| `Participant::GetTopicNamesAndTypes`                                                             | `out` 非空         | 先 `clear()` 再填入                                                                      | `kInvalidArgument`、`kNotInitialized`                                                                              |
+| `Participant::GetTopicNamesAndTypes`                                                             | `out` 非空         | 先 `clear()` 再填入**域内全部 topic**（跨 participant、跨进程，§3.11）                              | `kInvalidArgument`、`kNotInitialized`、`kUnsupported`、`kBackendFailure`                                              |
+| `Participant::CountEndpoints`                                                                    | `counts` 非空、topic 非空 | 该 topic 的写者/读者数量；不在图里 → 两个 0（**不是** `kNotFound`）                                    | `kInvalidArgument`、`kNotInitialized`、`kUnsupported`、`kBackendFailure`                                             |
+| `Participant::GetParticipants`                                                                   | `out` 非空         | 域内每个 participant 的 guid，含自己；顺序不保证                                                       | `kInvalidArgument`、`kNotInitialized`、`kUnsupported`、`kBackendFailure`                                             |
+| `Participant::GetEndpointInfo`                                                                   | `out` 非空、topic 非空 | 该 topic 的每个端点：guid、读写、业务类型名与 schema hash；无端点 → 空 vector                                | `kInvalidArgument`、`kNotInitialized`、`kUnsupported`、`kBackendFailure`                                             |
 | `Participant::Domain`                                                                            | —                | `BackendOptions::domain` 的副本，生命周期内稳定                                                 | 无                                                                                                                 |
 
 > **订阅端 QoS 是 v1 的一部分，不是可选项。** DDS 匹配会比较读写两端的 reliability / durability /
@@ -414,7 +445,7 @@ module astra { module dds {
 | `BackendRegistry` 全部方法                             | 是         | —                 | 内部 `std::mutex`；`Find` 的裸指针有效期见 §3.7 |
 | `Backend::Name` / `IsInitialized`                  | 是         | —                 | `IsInitialized` 为 const 且实现需同步       |
 | `Backend::Init` / `Shutdown` / `CreateParticipant` | 是         | —                 | 实现方负责同步（参考后端用一把锁）                    |
-| `Participant::Create*` / `GetTopicNamesAndTypes`   | 是         | —                 | 同上                                   |
+| `Participant::Create*` / `GetTopicNamesAndTypes` / `CountEndpoints` / `GetParticipants` / `GetEndpointInfo` | 是         | —                 | 同上；图查询允许与 `Create*` 并发（工具线程查图、应用线程建实体，§3.11） |
 | `Publisher::Publish` / `Subscription::Take`        | 不同对象可并发   | 同一对象同时只能有一个调用方    | 热路径不加内部锁，顺序由调用方保证                    |
 | `Publisher` / `Subscription` 的 const 访问器           | 是         | —                 | 只读自有数据                               |
 | `WaitSet::Wait`                                    | 否         | 每个 WaitSet 一个等待线程 | `Wake()` 可从任意线程调用（这是它的存在意义）          |
@@ -426,7 +457,7 @@ module astra { module dds {
 
 ### 3.10 公开符号与实现的一一对应
 
-`nm -C --defined-only build-rmw/astra_rmw/libastra_rmw.a | grep ' T '` 去重后的 `astra::rmw` 符号（**19 个**）：
+`nm -C --defined-only build-rmw/astra_rmw/libastra_rmw.a | grep ' T '` 去重后的 `astra::rmw` 符号（**22 个**）：
 
 | #  | 符号                                                                             | 定义位置                      | §3 出处                 |
 |----|--------------------------------------------------------------------------------|---------------------------|-----------------------|
@@ -449,12 +480,74 @@ module astra { module dds {
 | 17 | `astra::rmw::BackendRegistry::UnloadAll()`                                     | `src/backend_registry.cc` | §3.7                  |
 | 18 | `astra::rmw::BackendRegistry::BackendRegistry()`                               | `src/backend_registry.cc` | §3.7（私有构造）            |
 | 19 | `astra::rmw::BackendRegistry::~BackendRegistry()`                              | `src/backend_registry.cc` | §3.7（析构内 `UnloadAll`） |
+| 20 | `astra::rmw::Participant::CountEndpoints(std::string const&, EndpointCounts*) const` | `src/participant.cc` | §3.11（默认实现 kUnsupported） |
+| 21 | `astra::rmw::Participant::GetParticipants(std::vector<ParticipantInfo>*) const`      | `src/participant.cc` | §3.11（默认实现 kUnsupported） |
+| 22 | `astra::rmw::Participant::GetEndpointInfo(std::string const&, std::vector<EndpointInfo>*) const` | `src/participant.cc` | §3.11（默认实现 kUnsupported） |
 
 其余公开名字都是**头内联或纯数据**（不需要也不应产生符号）：`Result::operator bool`、`Qos`、
-`SerializedMessage`、`TopicNameAndType`、`LogSink`、`BackendOptions`、`kBackendAbiVersion`、
-三个插件符号的**声明**、三个函数指针别名。纯虚函数（如新增的 `Subscription::GetQos`）只占 vtable 槽位，
-也不产生符号，所以符号数仍是 19。**虚函数一律在 `.cc` 里定义**（不做纯头内联），
+`SerializedMessage`、`TopicNameAndType`、`EndpointCounts`、`ParticipantInfo`、`EndpointInfo`、
+`LogSink`、`BackendOptions`、`kBackendAbiVersion`、
+三个插件符号的**声明**、三个函数指针别名。纯虚函数（如 `Subscription::GetQos`）只占 vtable 槽位，
+也不产生符号。ABI 2 的三个图查询默认实现是**非纯虚**函数，所以它们各有符号（20–22）；
+这正是"后端可以不支持图查询"能在链接期成立的原因。**虚函数一律在 `.cc` 里定义**（不做纯头内联），
 这样每个类的 vtable 只有一个发出点，插件与宿主对同一份 vtable 布局达成一致。
+
+### 3.11 图查询——域内的真实拓扑
+
+四类查询（ABI 2 起；`GetTopicNamesAndTypes` 只是**语义**变了，签名不变）：
+
+| 查询                       | 回答的问题                              | 数据来源                              |
+|--------------------------|----------------------------------|----------------------------------|
+| `GetTopicNamesAndTypes`   | 域里现在有哪些 topic，业务类型是什么             | 厂商发现数据（DDS builtin topic），见后端子文档 |
+| `CountEndpoints`         | 某个 topic 有几个写者、几个读者               | 同上                               |
+| `GetParticipants`        | 域里有哪些 participant（只给 guid）        | 同上                               |
+| `GetEndpointInfo`        | 某个 topic 的每个端点分别承载什么业务类型/schema  | 同上，加上"端点自报的身份"                   |
+
+**D11 的历史限制已经撤销。** ABI 1 的实现把 `GetTopicNamesAndTypes` 定义为"本 participant 的进程内
+登记表"，因为当时的后端没有图枚举能力；ABI 2 要求它是**真实图**：本 participant 的、
+同进程其它 participant 的、以及**其它进程**的 topic 都在里面。接口文档（`participant.hpp`）与
+各后端文档都是这条语义，谁再用登记表实现它，就是在声明自己只能看见自己。
+
+**语义边界（可判定，不靠"应该"）**
+
+1. **范围**：一个 DDS 域。跨 participant、跨进程；不跨域，也不含"曾经存在过"的历史。
+2. **成员资格**：一个 topic 在图中，当且仅当此刻至少有一个端点（写者或读者）承载它；
+   最后一个端点销毁后它离开图。发现是异步的，因此**所有**可见性/消失断言都写成带截止时间的轮询：
+   本模块对后端的硬要求是 2 s 内（契约用例 `GraphQueryFollowsAnotherParticipant` 与
+   `TopicNamesAndTypesAreReported` 就是这么断言的）。
+3. **业务类型名不在 DDS 图里**。这是单信封线协议（`docs/02` §1/D1）的直接代价：DDS 侧每个
+   topic 与端点的 `type_name` 永远是 `astra::dds::WireMessage`。业务类型名因此只有两个来源：
+
+   1. **端点自报的端点身份**——本版本 Cyclone 后端把它写进标准 DDS `USER_DATA` QoS，
+      随发现传播（`docs/design/astra_rmw_cyclonedds_cpp.md` §3.5）。`EndpointInfo::type_name`/
+      `schema_hash` 与 `GetTopicNamesAndTypes` 的对应字段都从这里来。
+   2. **偷看信封 payload**——rmw 层**不做**：后端不解码 payload（`docs/02` §4），图查询在
+      `Take` 之外没有任何样本通道。
+
+   两条都拿不到时（peer 是别的中间件、或是手写的 DDS writer，没写端点身份），图只能如实报告
+   **厂商类型名**——也就是信封类型名——并把 `schema_hash` 留空。这不是降级失败，而是可观测的
+   事实：文档、`EndpointInfo` 的注释与 `GraphQuery.FallsBackToTheEnvelopeTypeForAPeerWithoutIdentity`
+   用例都这么说。
+4. **不提供**节点名、命名空间、PID：那是 rclcpp 的 `discovery_info` topic 的事（ROS 2 的`rmw_node_info`
+   同理），放进 rmw 层就是把两层的职责搅在一起。`ParticipantInfo` 只有一个 guid。
+5. **没有历史的图查询**：四个函数都是"此刻的快照"，不排队、不阻塞、不订阅事件。需要事件流的
+   调用方自己做差集（或者用 `WaitSet` 等样本，两件事互不相干）。
+6. **后端可以不支持**：`astra_rmw` 为三个新查询提供默认实现，一律返回
+   `kUnsupported`（message 说明是哪个后端在哪一层缺能力）。这样一个早于本版本的后端仍然可编译、
+   可加载，而不会被强迫假装知道域里有什么——`astra_rmw_fastrtps_cpp` 当前就落在这一档，
+   契约套件的图查询用例对它 `GTEST_SKIP`（§7.2）。
+7. **失败的形状**与其它接口一致：`kInvalidArgument`（null 输出、空 topic）、`kNotInitialized`
+   （participant/backend 已销毁）、`kUnsupported`、`kBackendFailure`（厂商读失败，message 指名
+   是哪个 builtin topic 读不出来）。`CountEndpoints` 与 `GetEndpointInfo` 对"不存在的 topic"
+   返回 0 计数 / 空 vector——对图查询来说"那里没有东西"是答案，不是错误。
+
+**线程模型**：图查询可以与 `Create*` 并发调用（工具线程查图、应用线程建实体）。后端实现要么
+在既有的 participant 锁内完成读取（Cyclone 的做法：读的是 builtin reader 的本地缓存，不碰网络、
+不跑在 DDS 回调线程上），要么自己维护快照；**不允许**把用户代码放进 DDS 线程（§3.9 的后端线程约束）。
+
+**参考后端**（`test/fake_backend.cc`）同样按新语义实现：图由**活着的端点**推导，所以
+"销毁后从图里消失"在参考后端上也是可判定的——契约套件的图查询用例因此在没有任何 DDS 的情况下
+也有意义。
 
 ## 4. 内部结构
 
@@ -466,7 +559,7 @@ module astra { module dds {
 | `src/qos.cc`                                                                                                    | `operator==`、`IsValid` 的唯一实现                              | 仅标准库                                        |
 | `src/publisher.cc` / `subscription.cc` / `wait_set.cc` / `guard_condition.cc` / `participant.cc` / `backend.cc` | 每个接口一个虚析构定义（vtable 锚点）                                    | 对应头                                         |
 | `src/backend_registry.cc`                                                                                       | 单例、条目表、`LoadLibrary` 全流程、`UnloadAll` 顺序、RAII 库句柄          | rcutils `shared_library` + `error_handling` |
-| `src/backend_contract.cc`                                                                                       | 11 个 `TEST_P` + 夹具实现（编译进 `astra_rmw_contract_testing`）    | gtest + 全部接口头                               |
+| `src/backend_contract.cc`                                                                                       | 13 个 `TEST_P` + 夹具实现（编译进 `astra_rmw_contract_testing`）    | gtest + 全部接口头                               |
 | `test/fake_backend.hpp` / `.cc`                                                                                 | 进程内参考后端（`Hub` 单锁模型）                                       | 仅接口头                                        |
 | `test/plugins/*.cc`                                                                                             | 三个插件夹具：正常 / ABI+1 / 缺 `abi_version`                       | `minimal_backend.hpp`                       |
 
@@ -643,7 +736,7 @@ LifeToken{ atomic<bool> alive }        // participant 与它的所有实体共�
 | 不变量            | 机制                                                                                      | 违反时的现象                                                              |
 |----------------|-----------------------------------------------------------------------------------------|---------------------------------------------------------------------|
 | 新增后端不改本模块代码    | 契约套件是**头文件 + 参数化夹具**，后端在自己的测试目标里实例化；本模块不出现任何厂商名字                                        | 若需要改本模块，说明接口漏了某个能力 → 那是接口演进（§6.3），必须升 ABI 并写 ADR                    |
-| 契约对任何后端可满足且可判定 | 参考后端 `fake_backend` 跑通同一套 11 个用例（套件本身有 bug 时先暴露在这里）                                     | `astra_rmw.backend_contract` 失败                                     |
+| 契约对任何后端可满足且可判定 | 参考后端 `fake_backend` 跑通同一套 13 个用例（套件本身有 bug 时先暴露在这里）                                     | `astra_rmw.backend_contract` 失败                                     |
 | 头文件自包含         | `astra_add_header_check` 生成 10 个 TU（本次构建 10/10 通过）+ 契约头在 `src/backend_contract.cc` 首行包含 | 构建失败                                                                |
 | 错误码表不漂移        | `static_assert` 对齐 `kErrorCodeNames` 与 `ErrorCode`                                      | 编译失败                                                                |
 | 后端不打印          | 源码静态检查（§7.4）+ `LogSink` 用例                                                              | 检查命令命中代码行 / 用例失败                                                    |
@@ -685,7 +778,7 @@ ctest --test-dir build-rmw -R astra_rmw.backend_contract --output-on-failure
 
 ## 7. 测试策略
 
-### 7.1 单元测试清单（5 个可执行文件 / 36 个用例）
+### 7.1 单元测试清单（5 个可执行文件 / 38 个用例）
 
 **`astra_rmw.types`（6）**
 
@@ -696,7 +789,7 @@ ctest --test-dir build-rmw -R astra_rmw.backend_contract --output-on-failure
 | `ResultOkCarriesNoMessageAndConvertsToTrue` | `Ok()` = kOk + 空 message + true                     |
 | `ResultErrorCarriesCodeAndMessage`          | `Error()` 原样保留 code/message，`operator bool` 为 false |
 | `CodeNameCoversEveryEnumerator`             | 13 个枚举值逐一有名字、名字唯一、越界为 `kUnknown`                    |
-| `BackendAbiVersionIsFrozen`                 | ABI 版本是 1 且为 32 位                                   |
+| `BackendAbiVersionIsFrozen`                 | ABI 版本是 2 且为 32 位（追加图查询后升版，§6.3）                |
 
 **`astra_rmw.qos`（5）**
 
@@ -712,7 +805,7 @@ ctest --test-dir build-rmw -R astra_rmw.backend_contract --output-on-failure
 
 | 用例                                              | 断言的不变量                                                     |
 |-------------------------------------------------|------------------------------------------------------------|
-| `SchemaMismatchIsReportedOnceThroughTheLogSink` | 丢弃 → LogSink 收到 1 条 severity=2 且含 schema_hash；第二次不再报；样本未入队 |
+| `SchemaMismatchIsReportedOnceThroughTheLogSink` | 丢弃 → LogSink 收到 1 条 level=2 且含 schema_hash；第二次不再报；样本未入队 |
 | `WithoutASinkDroppedSamplesStaySilent`          | 未安装 sink 时静默且不崩溃                                           |
 | `KeepLastDropsTheOldestSamples`                 | capacity=3 发布 5 条 → 可取到 2,3,4，`has_more` 递减                |
 | `MalformedPublishIsRejected`                    | 空 type_name → `kInvalidArgument`                           |
@@ -732,7 +825,7 @@ ctest --test-dir build-rmw -R astra_rmw.backend_contract --output-on-failure
 | `AbiVersionMismatchIsRejected`                      | ABI=2 的插件 → `kProtocolVersionMismatch`，message 含路径与两个版本号                      |
 | `MissingSymbolIsRejectedWithoutBreakingTheRegistry` | 缺 `astra_rmw_backend_abi_version` → `kBackendFailure` 且列出符号名；注册表仍可用           |
 
-### 7.2 契约测试清单（`astra_rmw.backend_contract`，11 个参数化用例）
+### 7.2 契约测试清单（`astra_rmw.backend_contract`，13 个参数化用例）
 
 | 用例                                              | 覆盖  | 断言要点                                                                                                                                                                                                                   |
 |-------------------------------------------------|-----|------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
@@ -742,7 +835,9 @@ ctest --test-dir build-rmw -R astra_rmw.backend_contract --output-on-failure
 | `MismatchedSchemaHashIsDropped`                 | (d) | 300 ms 观测窗内**从未** `taken`；随后正确的样本仍能到达（证明是"丢该样本"而非"订阅坏了"）                                                                                                                                                               |
 | `InvalidArgumentsAreRejected`                   | (e) | 发布端非法 QoS → `CreatePublisher` `kInvalidArgument`；`capacity==0` → `CreateSubscription` `kInvalidArgument`；4 个 null out 与空 identity 均被拒；之后合法参数仍成功                                                                        |
 | `SubscriptionQosIsHonoured`                     | (e) | 非默认 QoS（best-effort / transient-local / depth=5 / 1s deadline / 2s lifespan / manual-by-topic 3s lease）创建订阅成功，`GetQos()` 逐字段原值返回且 `operator==` 成立；该组合仍能真正收到样本；非法 QoS（4 种）→ `kInvalidArgument` 且输出置空；`capacity==0` 同样拒绝 |
-| `TopicNamesAndTypesAreReported`                 | (f) | 两个 topic 都在列表里且带回 type_name/schema_hash；null 输出 → `kInvalidArgument`                                                                                                                                                   |
+| `TopicNamesAndTypesAreReported`                 | (f) | 两个 topic 在 2 s 内进入图（发现是异步的，因此带截止时间轮询），且带回 type_name/schema_hash；null 输出 → `kInvalidArgument`                                                                                                                          |
+| `GraphQueryFollowsAnotherParticipant`           | (j) | A 建 pub+sub 后，B 在 2 s 内 `CountEndpoints` 得到 pubs≥1/subs≥1、`GetTopicNamesAndTypes` 看到该 topic、`GetParticipants` ≥2 个且 guid 非空；A 销毁后 2 s 内计数归零、topic 离开图、域视图里**少了一个已知 guid**（不断言"只剩一个 participant"：同一个域可能有别的进程）；`kUnsupported` → 该用例 `GTEST_SKIP`（fastrtps 当前即如此）      |
+| `EndpointInfoCarriesTheBusinessIdentity`        | (k) | B 在 2 s 内从 `GetEndpointInfo` 看到 A 的写者与读者各一个，两者的 type_name/schema_hash 都等于 A 创建时给的业务身份；不存在的 topic → 空 vector（不是错误）；空 topic/null 输出 → `kInvalidArgument`；`kUnsupported` → `GTEST_SKIP`                                |
 | `WaitSetTimesOutWhenNothingIsReady`             | (g) | 50 ms 超时 → `kTimeout` 且 ready==0、实测耗时 ≥45 ms；0 是轮询；-1 由另一线程 `Wake` 唤醒                                                                                                                                                  |
 | `WaitSetReturnsForDataAndGuardCondition`        | (g) | 先 Trigger 后 Wait 不丢失；TakeTrigger 只消费一次；跨线程 Trigger 唤醒无限等待；数据唤醒；重复注册 `kAlreadyExists`                                                                                                                                   |
 | `DestructionOrderAndStaleEntitiesAreSafe`       | (h) | 销毁 participant 后 Wait/Publish/Take/Trigger 全部 `kNotInitialized` 且不崩溃；访问器仍返回原值；逆序销毁；`Shutdown`×2                                                                                                                        |
@@ -804,11 +899,11 @@ TearDown 里 `Shutdown` 后销毁，用例之间不共享状态。
 |---|------------------------------------------------------------------------|-----------------------------|
 | 1 | 只构建 `astra_rcutils;astra_rmw` 可配置成功                                    | 通过                          |
 | 2 | 构建零警告（`-Wall -Wextra -Wpedantic`）                                      | 通过，`grep -c 'warning:'` = 0 |
-| 3 | `ctest -R astra_rmw` 全绿（5 个测试、36 个用例）                                  | 通过，5/5                      |
+| 3 | `ctest -R astra_rmw` 全绿（5 个测试、38 个用例）                                  | 通过，5/5                      |
 | 4 | ASAN+UBSAN 同一批测试全绿                                                     | 通过，5/5                      |
 | 5 | 头文件自包含（`include/` 10 个 TU + 契约头首个包含）                                   | 通过，10/10                    |
 | 6 | 公开符号与 §3.10 一一对应（19 个，`GetQos` 是纯虚函数不产符号）                              | 通过，`nm` 核对                  |
-| 7 | 契约套件对参考后端跑通 11 个用例                                                     | 通过，11/11                    |
+| 7 | 契约套件对参考后端跑通 13 个用例（含 2 个图查询用例）                                     | 通过，13/13                    |
 | 8 | 本文 8 节齐全，§3 与实现符号逐一对应                                                  | 通过                          |
 | 9 | 安装物不含测试工件：`find <prefix> -name backend_contract.hpp` 为空，导出文件无 gtest 引用 | 通过                          |
 
@@ -826,7 +921,7 @@ grep -c 'warning:' /tmp/rmw_build.log        # 期望 0
 # 2) 单测 + 契约测试（5 个测试）
 ctest --test-dir build-rmw -R astra_rmw --output-on-failure
 
-# 3) 用例总数（期望 types 6 / qos 5 / backend_contract 11 / fake_backend 6 / backend_registry 8 = 36）
+# 3) 用例总数（期望 types 6 / qos 5 / backend_contract 13 / fake_backend 6 / backend_registry 8 = 38）
 for t in types qos backend_contract fake_backend backend_registry; do
   printf '%s: ' "$t"; ./build-rmw/astra_rmw/astra_rmw_${t}_test --gtest_list_tests | grep -cE '^  ';
 done
@@ -843,9 +938,9 @@ ASAN_OPTIONS=detect_leaks=1 UBSAN_OPTIONS=print_stacktrace=1:halt_on_error=1 \
 find astra_rmw/include -name '*.hpp' | wc -l
 ls build-rmw/astra_rmw/CMakeFiles/astra_rmw_header_check.dir/header_self_containment/ | wc -l
 
-# 6) 公开符号与 §3.10 交叉核对（去重后期望 19；纯虚函数不产符号）
+# 6) 公开符号与 §3.10 交叉核对（去重后期望 22；纯虚函数不产符号）
 nm -C --defined-only build-rmw/astra_rmw/libastra_rmw.a | grep -E ' T ' \
-  | sed 's/.* T //' | grep '^astra::rmw::' | sed 's/(.*//' | sort -u | wc -l
+  | sed 's/.* T //' | grep '^astra::rmw::' | sed 's/(.*//' | sort -u | wc -l   # 期望 22
 
 # 7) 后端不打印 / 不依赖被禁模块
 grep -rnE 'printf|fprintf|fwrite|std::cerr|std::cout' astra_rmw/src astra_rmw/test   # 只应命中注释

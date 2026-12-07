@@ -19,6 +19,7 @@
  *****************************************************************************/
 #include "astra_rmw/testing/backend_contract.hpp"
 
+#include <algorithm>
 #include <chrono>
 #include <cstddef>
 #include <cstdint>
@@ -52,9 +53,17 @@ namespace astra
                 constexpr std::chrono::milliseconds kDropObservationWindow(300);
                 /// One wait/poll slice inside a bounded wait loop.
                 constexpr std::chrono::milliseconds kPollSlice(20);
+                /// How long the graph of a real DDS domain may take to show — or to forget — an
+                /// endpoint of another participant. docs/design/astra_rmw.md §3.11 promises the
+                /// same bound to callers, so the cases below assert it instead of sleeping.
+                constexpr std::chrono::milliseconds kGraphBudget(2000);
 
                 const char* const kTopic = "/vehicle/state";
                 const char* const kOtherTopic = "/vehicle/command";
+                /// Only the graph cases use this name: they assert that a topic *leaves* the
+                /// graph again, which would be flaky on a name another test case (or a stray
+                /// process of the same domain) also uses.
+                const char* const kGraphTopic = "/contract/graph/probe";
                 const char* const kTypeName = "astra.msg.v1.VehicleState";
                 const char* const kOtherTypeName = "astra.msg.v1.VehicleCommand";
                 const char* const kSchemaHash = "0123456789abcdef0123456789abcdef";
@@ -129,12 +138,27 @@ namespace astra
                 /// A recorded diagnostic, so a case can assert on the sink without printing.
                 struct SinkRecorder
                 {
-                    int last_severity{0};
+                    int last_level{0};
                     std::string last_message;
                     std::size_t count{0};
                 };
 
-                void RecordSink(void* user_data, int severity, const char* message)
+                /// The guids of @p participants on one line, for a failure message.
+                std::string DescribeGuids(const std::vector<ParticipantInfo>& participants)
+                {
+                    std::string text;
+                    for (const ParticipantInfo& participant : participants)
+                    {
+                        if (!text.empty())
+                        {
+                            text.append(", ");
+                        }
+                        text.append(participant.guid);
+                    }
+                    return text;
+                }
+
+                void RecordSink(void* user_data, int level, const char* message)
                 {
                     auto* recorder = static_cast<SinkRecorder*>(user_data);
                     if (recorder == nullptr)
@@ -142,7 +166,7 @@ namespace astra
                         return;
                     }
                     ++recorder->count;
-                    recorder->last_severity = severity;
+                    recorder->last_level = level;
                     recorder->last_message = message == nullptr ? "" : message;
                 }
 
@@ -516,6 +540,10 @@ namespace astra
 
 
             // (f) Discovery view carries the business identity of a topic.
+            //
+            // The view is the DDS graph (docs/design/astra_rmw.md §3.11), so it is filled by
+            // discovery and not by the Create* call that returned a moment ago: the case waits for
+            // its own endpoints to show up, within the same bound every other graph case uses.
             TEST_P(BackendContractTest, TopicNamesAndTypesAreReported)
             {
                 ASSERT_TRUE(backend().Init(BackendOptions{}));
@@ -532,10 +560,6 @@ namespace astra
                 ASSERT_TRUE(participant->CreateSubscription(kOtherTopic, kOtherTypeName, kOtherSchemaHash, Qos{}, 4,
                                                             &subscription));
 
-                topics.clear();
-                const Result view = participant->GetTopicNamesAndTypes(&topics);
-                ASSERT_TRUE(view) << view.code_name() << ": " << view.message;
-
                 const auto find_topic = [&topics](const std::string& name) -> const TopicNameAndType*
                 {
                     for (const auto& topic : topics)
@@ -548,6 +572,19 @@ namespace astra
                     return nullptr;
                 };
 
+                const auto deadline = std::chrono::steady_clock::now() + kGraphBudget;
+                for (;;)
+                {
+                    const Result view = participant->GetTopicNamesAndTypes(&topics);
+                    ASSERT_TRUE(view) << view.code_name() << ": " << view.message;
+                    if ((find_topic(kTopic) != nullptr && find_topic(kOtherTopic) != nullptr) ||
+                        std::chrono::steady_clock::now() >= deadline)
+                    {
+                        break;
+                    }
+                    std::this_thread::sleep_for(kPollSlice);
+                }
+
                 const TopicNameAndType* state = find_topic(kTopic);
                 ASSERT_NE(nullptr, state) << "topic '" << kTopic << "' is missing from GetTopicNamesAndTypes()";
                 EXPECT_EQ(std::string(kTypeName), state->type_name);
@@ -559,6 +596,200 @@ namespace astra
                 EXPECT_EQ(std::string(kOtherSchemaHash), command->schema_hash);
 
                 EXPECT_EQ(ErrorCode::kInvalidArgument, participant->GetTopicNamesAndTypes(nullptr).code);
+            }
+
+
+            // (j) The graph query is domain wide: a topic another participant created is
+            // visible, with its endpoint counts, and it is gone again once that participant is
+            // destroyed. Every backend of this tree implements the query, so the case does not
+            // accept "no graph" as an answer any more (docs/design/astra_rmw.md §7.2).
+            TEST_P(BackendContractTest, GraphQueryFollowsAnotherParticipant)
+            {
+                ASSERT_TRUE(backend().Init(BackendOptions{}));
+                std::unique_ptr<Participant> owner = NewParticipant();
+                ASSERT_NE(nullptr, owner);
+                std::unique_ptr<Participant> observer = NewParticipant();
+                ASSERT_NE(nullptr, observer);
+
+                std::unique_ptr<Publisher> publisher;
+                std::unique_ptr<Subscription> subscription;
+                ASSERT_TRUE(owner->CreatePublisher(kGraphTopic, kTypeName, kSchemaHash, Qos{}, &publisher));
+                ASSERT_TRUE(owner->CreateSubscription(kGraphTopic, kTypeName, kSchemaHash, Qos{}, 4, &subscription));
+
+                EndpointCounts counts;
+                const Result counted = observer->CountEndpoints(kGraphTopic, &counts);
+                ASSERT_TRUE(counted) << counted.code_name() << ": " << counted.message;
+
+                // Discovery is asynchronous on a real DDS domain: poll to a deadline, never sleep
+                // a fixed amount.
+                const auto published_deadline = std::chrono::steady_clock::now() + kGraphBudget;
+                for (;;)
+                {
+                    ASSERT_TRUE(observer->CountEndpoints(kGraphTopic, &counts))
+                        << "CountEndpoints() failed while polling";
+                    if (counts.publishers >= 1 && counts.subscribers >= 1)
+                    {
+                        break;
+                    }
+                    ASSERT_LT(std::chrono::steady_clock::now(), published_deadline)
+                        << "the graph did not show the endpoints of another participant within 2 s; last counts: "
+                        << counts.publishers << " publishers, " << counts.subscribers << " subscribers";
+                    std::this_thread::sleep_for(kPollSlice);
+                }
+
+                // The topic itself is in the graph, with a type name the observer can read.
+                bool visible = false;
+                std::string observed_type;
+                const auto visible_deadline = std::chrono::steady_clock::now() + kGraphBudget;
+                for (;;)
+                {
+                    std::vector<TopicNameAndType> topics;
+                    ASSERT_TRUE(observer->GetTopicNamesAndTypes(&topics)) << "GetTopicNamesAndTypes() must succeed";
+                    for (const TopicNameAndType& topic : topics)
+                    {
+                        if (topic.name == kGraphTopic)
+                        {
+                            visible = true;
+                            observed_type = topic.type_name;
+                        }
+                    }
+                    if (visible || std::chrono::steady_clock::now() >= visible_deadline)
+                    {
+                        break;
+                    }
+                    std::this_thread::sleep_for(kPollSlice);
+                }
+                ASSERT_TRUE(visible) << "topic '" << kGraphTopic
+                                     << "' of another participant is missing from the graph of this one";
+                EXPECT_FALSE(observed_type.empty()) << "a graph entry must carry a type name";
+
+                // Both participants are in the domain view, the observer itself included. Other
+                // processes may share the domain (this case only owns kGraphTopic), so the case does
+                // not assume the view holds exactly two entries: it asserts below that the destroyed
+                // participant's guid is gone from the set that held it.
+                std::vector<ParticipantInfo> participants;
+                ASSERT_TRUE(observer->GetParticipants(&participants))
+                    << "GetParticipants() must succeed on a backend that answered CountEndpoints()";
+                ASSERT_GE(participants.size(), std::size_t{2})
+                    << "the domain view must hold at least the owner and the observer of this case";
+                for (const ParticipantInfo& participant : participants)
+                {
+                    EXPECT_FALSE(participant.guid.empty()) << "a participant guid must not be empty";
+                }
+
+                // Destroying the owner takes its endpoints — and therefore its topic and its
+                // participant — out of the graph within the same bound.
+                publisher.reset();
+                subscription.reset();
+                owner.reset();
+
+                const auto forgotten_deadline = std::chrono::steady_clock::now() + kGraphBudget;
+                for (;;)
+                {
+                    EndpointCounts after{};
+                    ASSERT_TRUE(observer->CountEndpoints(kGraphTopic, &after)) << "CountEndpoints() failed after teardown";
+                    std::vector<TopicNameAndType> topics;
+                    ASSERT_TRUE(observer->GetTopicNamesAndTypes(&topics));
+                    const bool still_there = [](const std::vector<TopicNameAndType>& list)
+                    {
+                        for (const TopicNameAndType& topic : list)
+                        {
+                            if (topic.name == kGraphTopic)
+                            {
+                                return true;
+                            }
+                        }
+                        return false;
+                    }(topics);
+                    std::vector<ParticipantInfo> remaining;
+                    ASSERT_TRUE(observer->GetParticipants(&remaining));
+                    // A guid that was there before the destruction and is not there now: with a
+                    // domain that others may share, "one participant left" would be a wrong
+                    // assertion, "one participant of this case left" is the property.
+                    const bool participant_gone =
+                        std::any_of(participants.begin(), participants.end(),
+                                    [&remaining](const ParticipantInfo& before)
+                                    {
+                                        return std::none_of(remaining.begin(), remaining.end(),
+                                                            [&before](const ParticipantInfo& after)
+                                                            { return after.guid == before.guid; });
+                                    });
+                    if (after.publishers == 0 && after.subscribers == 0 && !still_there && participant_gone)
+                    {
+                        break;
+                    }
+                    ASSERT_LT(std::chrono::steady_clock::now(), forgotten_deadline)
+                        << "the graph still reports the destroyed endpoints (counts: " << after.publishers << "/"
+                        << after.subscribers << ", topic listed: " << still_there << ", participants left: "
+                        << remaining.size() << " [" << DescribeGuids(remaining) << "], before: ["
+                        << DescribeGuids(participants) << "]) after 2 s";
+                    std::this_thread::sleep_for(kPollSlice);
+                }
+
+                // Null and empty inputs stay invalid arguments on the graph queries as well.
+                EXPECT_EQ(ErrorCode::kInvalidArgument, observer->CountEndpoints(kGraphTopic, nullptr).code);
+                EXPECT_EQ(ErrorCode::kInvalidArgument, observer->CountEndpoints(std::string(), &counts).code);
+                EXPECT_EQ(ErrorCode::kInvalidArgument, observer->GetParticipants(nullptr).code);
+            }
+
+            // (k) Endpoint identity: the graph tells which business type an endpoint carries, on a
+            // wire protocol whose DDS type is the same envelope type for every topic. That is only
+            // possible if the endpoint published its identity next to its samples
+            // (docs/design/astra_rmw.md §3.11, docs/design/astra_rmw_cyclonedds_cpp.md §3.5).
+            TEST_P(BackendContractTest, EndpointInfoCarriesTheBusinessIdentity)
+            {
+                ASSERT_TRUE(backend().Init(BackendOptions{}));
+                std::unique_ptr<Participant> owner = NewParticipant();
+                ASSERT_NE(nullptr, owner);
+                std::unique_ptr<Participant> observer = NewParticipant();
+                ASSERT_NE(nullptr, observer);
+
+                std::unique_ptr<Publisher> publisher;
+                std::unique_ptr<Subscription> subscription;
+                ASSERT_TRUE(owner->CreatePublisher(kGraphTopic, kTypeName, kSchemaHash, Qos{}, &publisher));
+                ASSERT_TRUE(owner->CreateSubscription(kGraphTopic, kTypeName, kSchemaHash, Qos{}, 4, &subscription));
+
+                std::vector<EndpointInfo> endpoints;
+                const Result queried = observer->GetEndpointInfo(kGraphTopic, &endpoints);
+                ASSERT_TRUE(queried) << queried.code_name() << ": " << queried.message;
+
+                const auto is_writer = [](const EndpointInfo& endpoint) { return endpoint.is_publisher; };
+                const auto is_reader = [](const EndpointInfo& endpoint) { return !endpoint.is_publisher; };
+                const auto deadline = std::chrono::steady_clock::now() + kGraphBudget;
+                for (;;)
+                {
+                    ASSERT_TRUE(observer->GetEndpointInfo(kGraphTopic, &endpoints))
+                        << "GetEndpointInfo() failed while polling";
+                    const bool have_writer = std::any_of(endpoints.begin(), endpoints.end(), is_writer);
+                    const bool have_reader = std::any_of(endpoints.begin(), endpoints.end(), is_reader);
+                    if (have_writer && have_reader)
+                    {
+                        break;
+                    }
+                    ASSERT_LT(std::chrono::steady_clock::now(), deadline)
+                        << "the endpoints of another participant did not appear within 2 s (" << endpoints.size()
+                        << " entries)";
+                    std::this_thread::sleep_for(kPollSlice);
+                }
+
+                for (const EndpointInfo& endpoint : endpoints)
+                {
+                    EXPECT_FALSE(endpoint.guid.empty()) << "an endpoint must carry a guid";
+                    EXPECT_EQ(std::string(kTypeName), endpoint.type_name)
+                        << "an endpoint of '" << kGraphTopic << "' must report the business type it publishes";
+                    EXPECT_EQ(std::string(kSchemaHash), endpoint.schema_hash)
+                        << "an endpoint of '" << kGraphTopic << "' must report the schema hash it publishes";
+                }
+
+                // A topic nobody created is an empty answer, not an error, and the arguments are
+                // validated like everywhere else.
+                std::vector<EndpointInfo> none;
+                none.push_back(EndpointInfo{"stale", true, "stale", "stale"});
+                ASSERT_TRUE(observer->GetEndpointInfo(kOtherTopic, &none))
+                    << "a topic with no endpoint must be an empty answer";
+                EXPECT_TRUE(none.empty()) << "the output must be cleared before it is filled";
+                EXPECT_EQ(ErrorCode::kInvalidArgument, observer->GetEndpointInfo(std::string(), &none).code);
+                EXPECT_EQ(ErrorCode::kInvalidArgument, observer->GetEndpointInfo(kGraphTopic, nullptr).code);
             }
 
             // (g) Timeout semantics of WaitSet.

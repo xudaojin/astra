@@ -29,7 +29,6 @@
 
 #include "astra/logging/detail/format.hpp"
 #include "astra/logging/format.hpp"
-#include "astra/logging/severity.hpp"
 
 namespace astra::logging
 {

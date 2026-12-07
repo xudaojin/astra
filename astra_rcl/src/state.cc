@@ -26,7 +26,7 @@
 
 #include "astra/logging/alog.hpp"
 #include "astra/logging/logging.hpp"
-#include "astra/logging/severity.hpp"
+#include "astra/logging/kind.hpp"
 #include "astra/rcutils/error_handling.hpp"
 
 namespace astra
@@ -251,7 +251,7 @@ namespace astra
             return converted;
         }
 
-        void ForwardBackendLog(void* user_data, int severity, const char* message) noexcept
+        void ForwardBackendLog(void* user_data, int level, const char* message) noexcept
         {
             try
             {
@@ -266,28 +266,18 @@ namespace astra
                 // without touching the rest of the process (docs/design/astra_rcl.md §4.5).
                 const std::string logger_name = std::string("astra.rcl.rmw.") + backend_name;
                 const char* const name = logger_name.c_str();
-                const ::astra::logging::Severity level = severity >= 3
-                    ? ::astra::logging::Severity::Error
-                    : (severity == 2
-                           ? ::astra::logging::Severity::Warn
-                           : (severity == 1 ? ::astra::logging::Severity::Info : ::astra::logging::Severity::Debug));
+                // The backend speaks its own 0..3 scale; it is mapped onto the four kinds
+                // astra_logging cares about here, at the bridge.
+                const ::astra::logging::Kind kind = level >= 3
+                    ? ::astra::logging::Kind::Error
+                    : (level == 2
+                           ? ::astra::logging::Kind::Warn
+                           : (level == 1 ? ::astra::logging::Kind::Info : ::astra::logging::Kind::Debug));
                 // A named stream keeps the canonical record format of astra_logging instead of
-                // hand-building a LogRecord here.
-                switch (level)
-                {
-                case ::astra::logging::Severity::Debug:
-                    ALOG_NAMED(name, ::astra::logging::Severity::Debug) << message;
-                    break;
-                case ::astra::logging::Severity::Info:
-                    ALOG_NAMED(name, ::astra::logging::Severity::Info) << message;
-                    break;
-                case ::astra::logging::Severity::Warn:
-                    ALOG_NAMED(name, ::astra::logging::Severity::Warn) << message;
-                    break;
-                default:
-                    ALOG_NAMED(name, ::astra::logging::Severity::Error) << message;
-                    break;
-                }
+                // hand-building a LogRecord here. Constructed directly rather than through a
+                // macro: both the kind and the logger name are runtime values, and the six
+                // user-facing macros only cover the fixed kind of the default logger.
+                ::astra::logging::LogStream(kind, __FILE__, __LINE__, __builtin_FUNCTION(), name) << message;
             }
             catch (...)
             {

@@ -39,6 +39,11 @@ namespace astra
             {
 
                 inline constexpr char kTopic[] = "/e2e/vehicle/state";
+                // The graph case uses a topic and a domain of its own: it must not see, or be seen
+                // by, the sample round trip above.
+                inline constexpr char kGraphTopic[] = "/e2e/graph/state";
+                inline constexpr char kGraphTypeName[] = "astra.test.cyclonedds_cpp.v1.E2eGraphState";
+                inline constexpr char kGraphSchemaHash[] = "fedcba9876543210fedcba9876543210";
                 // Module private message name on purpose (docs/03 D9): a test fixture must not
                 // reuse a business type name.
                 inline constexpr char kTypeName[] = "astra.test.cyclonedds_cpp.v1.E2eState";
@@ -80,10 +85,22 @@ namespace astra
                     return std::string(value);
                 }
 
-                inline void LogToStderr(void* user_data, int severity, const char* message)
+                /// ASTRA_TEST_GRAPH_DOMAIN as a string; 74 when unset, so the graph case has a
+                /// domain of its own next to the sample round trip (73).
+                inline std::string GraphDomain()
+                {
+                    const char* value = std::getenv("ASTRA_TEST_GRAPH_DOMAIN");
+                    if (value == nullptr || *value == '\0')
+                    {
+                        return std::string("74");
+                    }
+                    return std::string(value);
+                }
+
+                inline void LogToStderr(void* user_data, int level, const char* message)
                 {
                     static_cast<void>(user_data);
-                    std::fprintf(stderr, "[log severity %d] %s\n", severity, message == nullptr ? "" : message);
+                    std::fprintf(stderr, "[log level %d] %s\n", level, message == nullptr ? "" : message);
                     std::fflush(stderr);
                 }
 

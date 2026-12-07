@@ -14,19 +14,24 @@ astra_idl 解决的是消息如何定义和生成；astra_typesupport 解决的�
 | 类型注册      | 注册和查询消息类型                |
 | 类型识别      | 类型名称、类型 ID               |
 | 类型描述      | Schema、Descriptor        |
-| 序列化       | Protobuf Message → Bytes |
-| 反序列化      | Bytes → Protobuf Message |
-| 类型适配      | 将不同消息表示映射到统一接口           |
+| 序列化       | IDL 生成类型 → XCDR1 字节      |
+| 反序列化      | XCDR1 字节 → IDL 生成类型      |
+| 类型适配      | IdlTypeSupportOps 表 → TypeSupportPtr（S6 起唯一路径） |
 | Schema 管理 | 版本、Hash、兼容性检查            |
-| 类型支持插件    | 不同消息类型系统的适配              |
 
-建议抽象出统一的类型支持接口：
+> **已退场（D22）**：本模块曾同时支持 protobuf（`ProtobufTypeSupport` 模板 + `google::protobuf::Message`）
+> 与 IDL 两条路径；S6-2 删除 protobuf 路径后，消息定义只有 IDL 一种
+> （`docs/03-decisions.md` D22）。下面关于"统一类型支持接口"的描述仍然是本模块的核心契约，
+> 但它的唯一实现是 `astra/typesupport/idl_type_support_bridge.hpp` 的 IDL 适配器。
+
+统一类型支持接口（运行时持有的擦除句柄；用户侧编解码器是类模板
+`astra::typesupport::TypeSupport<T>`，`docs/03-decisions.md` D23）：
 
 ```c++
-class TypeSupport
+class TypeSupportHandle
 {
 public:
-    virtual ~TypeSupport() = default;
+    virtual ~TypeSupportHandle() = default;
 
     virtual std::string type_name() const = 0;
 

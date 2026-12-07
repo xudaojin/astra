@@ -26,7 +26,7 @@
 #include <functional>
 #include <memory>
 
-#include "vehicle_state.pb.h"
+#include "astra_msg_VehicleState.hpp"
 
 class VehicleNode : public astra::Node
 {
@@ -41,8 +41,9 @@ public:
     /// publish(const T&) 在需要直投时复制一次；要零拷贝就传 shared_ptr（见 README §5）。
     void PublishOnce(double speed)
     {
+        // IDL 生成的类型是公开成员结构体（docs/08 §3）：赋值即设置字段。
         astra::msg::VehicleState message;
-        message.set_speed(speed);
+        message.speed = speed;
         publisher_->publish(message);
     }
 
@@ -50,7 +51,7 @@ private:
     void OnState(std::shared_ptr<const astra::msg::VehicleState> message)
     {
         // 进程内直投时这就是发布者的那个对象（只读、共享）；走通路时是反序列化出来的副本。
-        ASTRA_INFO(this->get_logger(), "speed=%.1f", message->speed());
+        ALOGI << "speed=" << message->speed;
     }
 
     astra::Publisher<astra::msg::VehicleState>::SharedPtr publisher_;

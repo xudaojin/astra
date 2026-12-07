@@ -30,41 +30,66 @@ namespace astra
     namespace typesupport
     {
 
-        /// Destroys a message created by TypeSupport::create_message().
+        /// Destroys a message created by TypeSupportHandle::create_message().
         ///
         /// The deleter is type erased on purpose: the runtime core (astra_rcl,
         /// astra_rmw) moves a @c void* message around and never learns its concrete
-        /// type, so ownership must be released without a template argument. The
-        /// pointer it receives is the address of the google::protobuf::Message base
-        /// subobject of a heap allocated message, which is exactly what
-        /// create_message() stores and what every TypeSupport implementation of this
-        /// module hands out. Passing any other pointer is undefined behaviour.
+        /// type, so ownership must be released without a template argument. Every
+        /// sample of this stack is an IDL generated aggregate (S6 retired the protobuf
+        /// path), so the pointer is the aggregate itself and the release function below
+        /// is the only way to destroy it. Passing any other pointer is undefined
+        /// behaviour.
         struct MessageDeleter
         {
-            /// Deletes @p message; a null pointer is ignored (a failed create_message()
-            /// returns one and it must be safe to destroy).
+            /// How to release the message, i.e. the destroy function of the
+            /// IdlTypeSupportOps table the message was created from.
+            ///
+            /// A TypeSupportHandle (astra/typesupport/idl_type_support_bridge.hpp) sets the
+            /// release function of its own type here; there is no default, because with
+            /// no common base class there is nothing a generic delete could dispatch
+            /// through. It is a plain function pointer to static storage, so a message
+            /// may outlive the TypeSupportHandle that created it.
+            void (*destroy)(void* message) = nullptr;
+
+            /// Releases @p message through destroy(); a null pointer is ignored (a failed
+            /// create_message() returns one and it must be safe to destroy).
+            ///
+            /// A non-null message without a destroy function is a contract violation of
+            /// the TypeSupportHandle that produced it: nothing can release it, so the call
+            /// reports the violation in the calling thread's error state instead of
+            /// calling a null function pointer. Every in-tree implementation sets
+            /// destroy, so the path is unreachable from generated code.
             void operator()(void* message) const;
         };
 
         /// The runtime identity of one message type, plus its byte conversion.
         ///
-        /// One instance per message type, created once (usually by code that
-        /// astra_idl generated) and shared through TypeSupportPtr. Every accessor is
-        /// const, so a single instance is safe to use from any number of threads as
-        /// long as the implementation itself is; the ProtobufTypeSupport template in
-        /// this module only reads its two strings, which are immutable after
-        /// construction.
+        /// One instance per message type, created once (astra_idl generated code and
+        /// the adapter of astra/typesupport/idl_type_support_bridge.hpp) and shared
+        /// through TypeSupportPtr. Every accessor is const, so a single instance is
+        /// safe to use from any number of threads as long as the implementation itself
+        /// is.
+        ///
+        /// The one implementation of this interface is the IDL adapter: there is one
+        /// message definition in this stack since S6 (docs/03-decisions.md D22), so the
+        /// class carries no second, format specific path.
+        ///
+        /// The name says what an instance is -- a handle to a type support -- and keeps it
+        /// apart from astra::typesupport::TypeSupport&lt;T&gt;, the user facing codec class
+        /// template of astra/typesupport/idl_type_support.hpp for the very same IDL type
+        /// (docs/03-decisions.md D23). The two names are distinct, so a single translation
+        /// unit may include both headers (asserted by test/test_type_support_handle_tu.cc);
+        /// the split is now a dependency direction, not a name conflict.
         ///
         /// Type erasure contract: the @c void* message accepted by serialize(),
-        /// deserialize() and returned by create_message() is always a pointer to a
-        /// google::protobuf::Message subobject (for a single inheritance message that
-        /// is also the address of the most derived object). Implementations must
-        /// accept both a user supplied message pointer and one produced by
-        /// create_message().
-        class TypeSupport
+        /// deserialize() and returned by create_message() is a pointer to the generated
+        /// aggregate of the type (the address of the whole sample, not of a base
+        /// subobject -- an IDL sample has no base class). Implementations must accept
+        /// both a user supplied message pointer and one produced by create_message().
+        class TypeSupportHandle
         {
         public:
-            virtual ~TypeSupport();
+            virtual ~TypeSupportHandle();
 
             /// The fully qualified message name, for example "astra.msg.v1.VehicleState".
             ///
@@ -120,10 +145,11 @@ namespace astra
             bool matches(const char* type_name, const char* schema_hash) const;
         };
 
-        /// Shared, immutable handle to a TypeSupport. The interface is only reachable
-        /// as const, so a single instance can be published to the registry and shared
-        /// with any number of readers.
-        using TypeSupportPtr = std::shared_ptr<const TypeSupport>;
+        /// Shared, immutable handle to a TypeSupportHandle: the one form in which the
+        /// runtime (astra_rcl, astra_rmw, astra_rclcpp) carries a type support around. The
+        /// interface is only reachable as const, so a single instance can be published to
+        /// the registry and shared with any number of readers.
+        using TypeSupportPtr = std::shared_ptr<const TypeSupportHandle>;
 
         /// True when @p hash is exactly 32 lowercase hexadecimal characters
         /// ([0-9a-f], no uppercase, no terminator inside the first 32 bytes).

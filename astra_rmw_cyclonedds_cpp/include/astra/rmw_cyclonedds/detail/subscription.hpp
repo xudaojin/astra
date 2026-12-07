@@ -33,6 +33,7 @@
 #include "astra/rmw/subscription.hpp"
 #include "astra/rmw/types.hpp"
 #include "astra/rmw_cyclonedds/detail/participant_state.hpp"
+#include "astra/rmw_cyclonedds/detail/typed_codec.hpp"
 #include "astra/rmw_cyclonedds/detail/watched_entity.hpp"
 
 namespace astra
@@ -42,7 +43,12 @@ namespace astra
         namespace cyclonedds
         {
 
-            /// Cyclone DDS data reader on one topic, carrying the envelope type.
+            /// Cyclone DDS data reader on one topic.
+            ///
+            /// Two wire paths, chosen once at creation by the type of the topic
+            /// (docs/design/astra_rmw_cyclonedds_cpp.md "typed topic"): with a @c codec the
+            /// reader carries a real DDS type and every taken sample is converted into the
+            /// XCDR1 bytes of the user type; without one it drains the envelope.
             ///
             /// Samples are pulled, never pushed: no listener is installed, so no DDS thread
             /// ever runs code of this module (docs/00 §7). Take() drains the reader into
@@ -64,7 +70,7 @@ namespace astra
 
                 CycloneSubscription(std::shared_ptr<ParticipantState> state, std::string topic, std::string type_name,
                                     std::string schema_hash, Qos qos, std::size_t capacity, dds_entity_t reader,
-                                    dds_entity_t read_condition);
+                                    dds_entity_t read_condition, std::unique_ptr<TypedCodec> codec);
                 ~CycloneSubscription() override;
 
                 CycloneSubscription(const CycloneSubscription&) = delete;
@@ -99,6 +105,20 @@ namespace astra
                 /// @return false when the reader failed; the buffered samples are still valid.
                 bool DrainLocked(Result* error, std::string* warning);
 
+                /// Outcome of one dds_take() of the drain loop.
+                enum class TakeStep
+                {
+                    kEmpty,   ///< the reader has nothing buffered
+                    kHandled, ///< one sample was buffered or dropped
+                    kFailed,  ///< the reader (or the conversion) failed; @c error says why
+                };
+
+                /// One dds_take() on the envelope wire type; caller holds the mutex.
+                TakeStep TakeEnvelopeStepLocked(Result* error, std::string* warning);
+
+                /// One dds_take() on the typed topic's C sample; caller holds the mutex.
+                TakeStep TakeTypedStepLocked(Result* error, std::string* warning);
+
                 /// Append the once-per-(topic, reason) text to @p warning; caller holds the mutex.
                 void ReportDropLocked(const char* reason, const std::string& detail, std::string* warning);
 
@@ -111,6 +131,8 @@ namespace astra
                 dds_entity_t reader_{DDS_ENTITY_NIL};
                 dds_entity_t read_condition_{DDS_ENTITY_NIL};
                 std::deque<SerializedMessage> buffered_;
+                /// Non-null on a typed topic; the envelope path has no DDS type.
+                std::unique_ptr<TypedCodec> codec_;
                 std::atomic<std::uint64_t> disposed_{0};
                 std::atomic<std::uint64_t> dropped_schema_{0};
                 std::atomic<std::uint64_t> dropped_type_{0};

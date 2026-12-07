@@ -44,7 +44,7 @@ namespace astra
 
         /// How the runtime context is brought up: which backend, and in which domain.
         ///
-        /// The defaults are the astra_rcl defaults: the backend named "cyclonedds",
+        /// The defaults are the astra_rcl defaults: the backend named "fastrtps",
         /// found through $ASTRA_RMW_LIBRARY_DIR (or the loader search path), and DDS
         /// domain 0.
         struct ContextOptions
@@ -102,6 +102,75 @@ namespace astra
             /// thread blocked in Executor::spin() returns instead of waiting for a
             /// participant that no longer exists.
             void shutdown();
+
+            /// One topic of the domain graph (§3.11).
+            ///
+            /// The type identity is the business identity of the topic, not the vendor type
+            /// name the middleware sees: the backends read it out of the endpoint identity
+            /// their own side published (docs/design/astra_rmw.md §3.11). A topic whose
+            /// endpoints carry none (a peer of another middleware) is reported with the
+            /// vendor type name and an empty schema hash, never hidden.
+            struct GraphTopic
+            {
+                std::string name;
+                std::string type_name;
+                std::string schema_hash;
+            };
+
+            /// How many writers and readers one topic has in the domain (§3.11).
+            ///
+            /// The counts include the endpoints of this process, deliberately: the graph is
+            /// the domain, not "everybody but me".
+            struct GraphEndpointCounts
+            {
+                std::size_t publishers{0};
+                std::size_t subscribers{0};
+            };
+
+            /// One endpoint of one topic, as the discovery graph reports it (§3.11).
+            struct GraphEndpoint
+            {
+                /// Opaque, domain unique identity; only equality is defined.
+                std::string guid;
+                /// True for a data writer, false for a data reader.
+                bool is_publisher{false};
+                /// Business type the endpoint published, or "" when it published none.
+                std::string type_name;
+                /// Schema hash of that type, or "" when the endpoint published none.
+                std::string schema_hash;
+            };
+
+            /// Every topic of the domain with its business type and schema hash.
+            ///
+            /// The graph is the DDS builtin view of this context's participant, so it covers
+            /// this process and every other process of the domain
+            /// (docs/design/astra_rmw.md §3.11). Discovery is asynchronous: a topic created a
+            /// moment ago may still be missing, which is why a caller that needs a guarantee
+            /// polls (astra_tools does, bounded by --timeout-ms). An empty domain is an empty
+            /// vector, not an error.
+            ///
+            /// Throws RCLError: ASTRA_RCL_RET_NOT_INITIALIZED (context shut down),
+            /// ASTRA_RCL_RET_UNSUPPORTED (the backend implements no graph query),
+            /// ASTRA_RCL_RET_ERROR (the backend refused).
+            std::vector<GraphTopic> get_topic_names_and_types() const;
+
+            /// The writer/reader counts of @p topic, zero when it is not in the graph.
+            ///
+            /// Throws RCLError as get_topic_names_and_types().
+            GraphEndpointCounts count_endpoints(const std::string& topic) const;
+
+            /// One entry per participant of the domain, this one included.
+            ///
+            /// Throws RCLError as get_topic_names_and_types().
+            std::vector<std::string> get_participant_guids() const;
+
+            /// One entry per writer and reader of @p topic, carrying the type identity each
+            /// endpoint published - the only query that answers "which business type does
+            /// this topic carry" on the envelope wire protocol
+            /// (docs/02-wire-protocol.md §1).
+            ///
+            /// Throws RCLError as get_topic_names_and_types().
+            std::vector<GraphEndpoint> get_endpoint_info(const std::string& topic) const;
 
             /// The astra_rcl handle. Internal to astra::rclcpp.
             const astra_rcl_context_t* handle() const noexcept { return &handle_; }

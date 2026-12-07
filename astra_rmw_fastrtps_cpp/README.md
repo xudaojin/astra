@@ -7,7 +7,7 @@
 | 实现   | `include/astra/rmw_fastrtps/backend.hpp` + `src/`（13 个文件）+ `test/`（9 个文件）                                        |
 | 依赖   | 仅 `astra::rmw` + Fast DDS（2.x `fastrtps` 或 3.x `fastdds` 包）+ Threads；不依赖 rcl/rclcpp/logging/typesupport/protobuf |
 | 线协议  | 唯一副本 `astra_rmw/include/astra/rmw/dds/wire_message.idl`；本模块**手写** `TopicDataType` + FastCDR（本机无 `fastddsgen`）    |
-| 契约套件 | `astra_rmw_contract_testing` 的 11 个用例全绿（经插件符号构造后端）                                                               |
+| 契约套件 | `astra_rmw_contract_testing` 的 13 个用例（其中 2 个图查询用例因后端暂未实现而 GTEST_SKIP）                                                               |
 | 互通   | Cyclone → Fast、Fast → Cyclone 两个方向，独立进程、domain 11/12，逐字段校验通过                                                     |
 | 验证   | `ctest` 32/32；本模块 ASAN+UBSAN 8/8；默认 OFF 时超级构建照常成功且不产出本模块                                                         |
 
@@ -30,7 +30,7 @@
 ```bash
 cmake -S . -B build-fd -G Ninja \
   -DASTRA_ONLY="astra_rcutils;astra_rmw;astra_rmw_cyclonedds_cpp;astra_rmw_fastrtps_cpp" \
-  -DASTRA_BUILD_FASTRTPS=ON -DCMAKE_PREFIX_PATH=/opt/ros/jazzy
+  -DASTRA_BUILD_FASTRTPS=ON
 cmake --build build-fd
 ctest --test-dir build-fd -R 'astra_rmw_fastrtps_cpp\.' --output-on-failure
 ```

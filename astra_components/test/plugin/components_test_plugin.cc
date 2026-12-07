@@ -34,7 +34,7 @@
 #include "astra/components/component_loader.hpp"
 #include "astra/components/component_registry.hpp"
 #include "astra/rclcpp/rclcpp.hpp"
-#include "components_test.pb.h"
+#include "astra_test_components_v1_Heartbeat.hpp"
 
 namespace
 {
@@ -70,8 +70,8 @@ namespace
             publisher_ =
                 node()->create_publisher<Heartbeat>(astra_components_test::kHeartbeatTopic, astra::rclcpp::QoS(10));
             Heartbeat message;
-            message.set_seq(astra_components_test::kHeartbeatSeq);
-            message.set_source(astra_components_test::kHeartbeatSource);
+            message.seq = astra_components_test::kHeartbeatSeq;
+            message.source = astra_components_test::kHeartbeatSource;
             publisher_->publish(message);
         }
 

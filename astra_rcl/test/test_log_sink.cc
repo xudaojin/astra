@@ -29,8 +29,9 @@
 #include <thread>
 #include <vector>
 
+#include "astra/logging/format.hpp"
+#include "astra/logging/kind.hpp"
 #include "astra/logging/logging.hpp"
-#include "astra/logging/severity.hpp"
 #include "astra/logging/sink.hpp"
 #include "astra/rcl/context.hpp"
 #include "astra/rcl/errors.hpp"
@@ -38,13 +39,13 @@
 #include "astra/rcl/publisher.hpp"
 #include "astra/rcl/subscription.hpp"
 
-#include "protobuf_type_support.hpp"
+#include "idl_type_support.hpp"
 #include "rcl_test_support.hpp"
 
 namespace
 {
 
-    using astra_rcl_test::kCycloneBackendPath;
+    using astra_rcl_test::kDefaultBackendPath;
     using astra_rcl_test::kOtherSchemaHash;
     using astra_rcl_test::kVehicleStateSchemaHash;
     using astra_rcl_test::kVehicleStateTypeName;
@@ -134,10 +135,20 @@ namespace
         void SetUp() override
         {
             astra::logging::initialize();
-            astra::logging::set_default_level(astra::logging::Severity::Debug);
+            astra::logging::set_default_level(astra::logging::Kind::Debug);
             ostream_sink_ = std::make_shared<astra::logging::OstreamSink>(captured_);
             console_sink_ = std::make_shared<astra::logging::ConsoleSink>(stderr, false);
             astra::logging::set_sinks({ostream_sink_, console_sink_});
+            // This case is about *which* logger the bridge dispatches into, and the logger
+            // name is a programmatic handle rather than a rendered component (docs/03 D24:
+            // the line carries the process name, not the logger name). A formatter keeps
+            // the level and the name in the line without asking for a component that no
+            // longer exists; the timestamp is still prepended by astra_logging.
+            astra::logging::set_formatter([](const astra::logging::LogRecord& record, bool)
+                                          {
+                                              return "[" + std::string(astra::logging::to_string(record.kind)) +
+                                                     "] [" + record.logger_name + "] " + record.message;
+                                          });
         }
 
         void TearDown() override
@@ -145,6 +156,8 @@ namespace
             // The sinks hold references to captured_ and stderr, which die with this
             // fixture: drop the list before that happens.
             astra::logging::set_sinks({});
+            astra::logging::set_formatter(astra::logging::Formatter{});
+            astra::logging::set_format_pattern("");
             static_cast<void>(astra_rcl_subscription_fini(&subscription_));
             static_cast<void>(astra_rcl_publisher_fini(&publisher_));
             static_cast<void>(astra_rcl_node_fini(&node_));
@@ -168,7 +181,7 @@ TEST_F(LogSinkBridgeTest, BackendDiagnosticsReachAnInProcessSink)
     ASSERT_TRUE(stderr_capture_.valid());
 
     const astra_rcl_init_options_t options =
-        OptionsFor(ASTRA_RCL_DEFAULT_BACKEND_NAME, kCycloneBackendPath, kTestDomain);
+        OptionsFor(ASTRA_RCL_DEFAULT_BACKEND_NAME, kDefaultBackendPath, kTestDomain);
     ASSERT_EQ(ASTRA_RCL_RET_OK, astra_rcl_init_context(&context_, &options)) << LastError();
     ASSERT_EQ(ASTRA_RCL_RET_OK, astra_rcl_node_init(&node_, "log_sink", "/rcl", &context_)) << LastError();
 
@@ -182,7 +195,7 @@ TEST_F(LogSinkBridgeTest, BackendDiagnosticsReachAnInProcessSink)
         << LastError();
 
     VehicleState outgoing;
-    outgoing.set_vehicle_id("foreign-schema");
+    outgoing.vehicle_id = "foreign-schema";
     VehicleState incoming;
 
     const auto deadline = std::chrono::steady_clock::now() + kDeliveryBudget;
@@ -209,7 +222,9 @@ TEST_F(LogSinkBridgeTest, BackendDiagnosticsReachAnInProcessSink)
     EXPECT_NE(std::string::npos, record.find("dropped a sample with schema_hash")) << record;
     // 2) ... with the canonical record fields astra_logging renders for every sink.
     EXPECT_NE(std::string::npos, record.find("[WARN]")) << record;
-    EXPECT_NE(std::string::npos, record.find("[astra.rcl.rmw.cyclonedds]")) << record;
+    // The logger name embeds the backend ("astra.rcl.rmw.<backend>"); assert the stable
+    // half so this case does not break when the default middleware changes (docs/03 D20).
+    EXPECT_NE(std::string::npos, record.find("[astra.rcl.rmw.")) << record;
     // 3) the second sink of the same registry sees the same record.
     const std::string on_stderr = stderr_capture_.Read();
     EXPECT_NE(std::string::npos, on_stderr.find("dropped a sample with schema_hash")) << on_stderr;

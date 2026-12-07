@@ -20,7 +20,7 @@
 #ifndef ASTRA_RCLCPP_DETAIL_TYPE_SUPPORT_BRIDGE_HPP_
 #define ASTRA_RCLCPP_DETAIL_TYPE_SUPPORT_BRIDGE_HPP_
 
-/// The bridge from astra::typesupport::TypeSupport to the C vtable of
+/// The bridge from astra::typesupport::TypeSupportHandle to the C vtable of
 /// astra_rcl (`docs/design/astra_rclcpp.md` §4.2).
 
 #include <cstddef>
@@ -42,9 +42,9 @@ namespace astra
 
             /// Serialize the message the current RclCallScope names into @p out.
             ///
-            /// The bytes are produced by the entity's own TypeSupport, so a decorated
-            /// TypeSupport (for example the counting wrapper of the test suite) sees every
-            /// serialize() this layer performs. Any exception from the TypeSupport becomes
+            /// The bytes are produced by the entity's own TypeSupportHandle, so a decorated
+            /// TypeSupportHandle (for example the counting wrapper of the test suite) sees every
+            /// serialize() this layer performs. Any exception from the TypeSupportHandle becomes
             /// a false return, which astra_rcl reports as ASTRA_RCL_RET_SERIALIZE_FAILED.
             inline bool BridgeSerialize(const void* message, astra_rcl_serialized_message_t* out,
                                         const astra_rcl_allocator_t* allocator)
@@ -85,7 +85,7 @@ namespace astra
                 return true;
             }
 
-            /// Parse @p in with the current RclCallScope's TypeSupport into @p message.
+            /// Parse @p in with the current RclCallScope's TypeSupportHandle into @p message.
             inline bool BridgeDeserialize(const astra_rcl_serialized_message_t* in, void* message)
             {
                 const typesupport::TypeSupportPtr* current = RclCallScope::current();

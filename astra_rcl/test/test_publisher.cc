@@ -30,7 +30,7 @@
 #include "astra/rcl/publisher.hpp"
 #include "astra/rcl/subscription.hpp"
 
-#include "protobuf_type_support.hpp"
+#include "idl_type_support.hpp"
 #include "rcl_test_support.hpp"
 
 namespace

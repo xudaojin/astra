@@ -33,7 +33,7 @@
 #include "astra/components/component_container.hpp"
 #include "astra/components/component_registry.hpp"
 #include "astra/rclcpp/rclcpp.hpp"
-#include "components_test.pb.h"
+#include "astra_test_components_v1_Heartbeat.hpp"
 #include "test/component_test_helpers.hpp"
 #include "test/components_test_support.hpp"
 #include "test/plugin/components_test_plugin.hpp"
@@ -106,8 +106,8 @@ namespace
 
         ASSERT_TRUE(SpinUntil(container, [&received] { return received > 0; }));
         EXPECT_EQ(received, 1);
-        EXPECT_EQ(last.source(), astra_components_test::kHeartbeatSource);
-        EXPECT_EQ(last.seq(), astra_components_test::kHeartbeatSeq);
+        EXPECT_EQ(last.source, astra_components_test::kHeartbeatSource);
+        EXPECT_EQ(last.seq, astra_components_test::kHeartbeatSeq);
 
         component->deactivate();
         EXPECT_EQ(component->state(), LifecycleState::kInactive);

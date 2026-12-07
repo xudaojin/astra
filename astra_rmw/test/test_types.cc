@@ -114,7 +114,7 @@ namespace astra
             {
                 // Changing the ABI (struct layout, virtual function order, plugin entry points)
                 // requires bumping this constant: docs/design/astra_rmw.md §3 and §6.
-                EXPECT_EQ(1u, kBackendAbiVersion);
+                EXPECT_EQ(2u, kBackendAbiVersion);
                 static_assert(sizeof(kBackendAbiVersion) == sizeof(std::uint32_t),
                               "the ABI version is exchanged as a 32 bit value");
             }

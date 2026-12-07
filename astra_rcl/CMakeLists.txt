@@ -22,6 +22,8 @@ astra_add_module(NAME astra_rcl TYPE SHARED
     src/types.cc
     src/errors.cc
     src/state.cc
+    src/graph.cc
+    src/sample.cc
     src/backend_supply.cc
     src/context.cc
     src/node.cc
@@ -69,36 +71,23 @@ astra_add_header_check(MODULE astra_rcl)
 if (ASTRA_BUILD_TESTS)
     find_package(GTest REQUIRED)
 
-    # --- test-only messages: real protoc output ----------------------------------
-    # astra_rcl itself never sees these headers. The tests bridge the generated class
-    # to the C vtable of include/astra/rcl/type_support.hpp, which is exactly what a
-    # binding layer does; the runtime stays free of Protobuf (docs/design/astra_rcl.md
-    # §6).
-    if (NOT COMMAND astra_find_protobuf)
-        include(astra_protobuf)
-    endif ()
-    astra_find_protobuf()
-
-    set(_astra_rcl_generated_dir "${CMAKE_CURRENT_BINARY_DIR}/generated")
-    file(MAKE_DIRECTORY "${_astra_rcl_generated_dir}")
-    add_custom_command(
-        OUTPUT
-        "${_astra_rcl_generated_dir}/rcl_test.pb.cc"
-        "${_astra_rcl_generated_dir}/rcl_test.pb.h"
-        COMMAND ${ASTRA_PROTOC_EXECUTABLE}
-        "--proto_path=${CMAKE_CURRENT_SOURCE_DIR}/test/proto"
-        "--cpp_out=${_astra_rcl_generated_dir}"
-        rcl_test.proto
-        DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/test/proto/rcl_test.proto"
-        COMMENT "protoc: astra_rcl test messages"
-        VERBATIM)
-
-    # Generated code is third party input: it is built with the default flags so the
-    # zero warning contract of this module only covers code the module owns.
-    add_library(astra_rcl_test_messages STATIC "${_astra_rcl_generated_dir}/rcl_test.pb.cc")
-    target_include_directories(astra_rcl_test_messages PUBLIC "${_astra_rcl_generated_dir}")
-    target_link_libraries(astra_rcl_test_messages PUBLIC astra::protobuf)
+    # --- test-only messages: real astra_idl_gen output ---------------------------
+    # astra_rcl itself never sees these headers. The tests bridge the generated type to
+    # the C vtable of include/astra/rcl/type_support.hpp (test/idl_type_support.hpp),
+    # which is exactly what a binding layer does; the runtime stays free of the message
+    # type and of astra_typesupport (docs/design/astra_rcl.md §6).
+    #
+    # One library, so the eight test targets of this module share one generator run.
+    # TYPE_SUPPORT_BRIDGE adds <stem>_type_support.cc, the translation unit that
+    # instantiates the XCDR1 codec and defines the IdlTypeSupportOps table the bridge
+    # forwards to; astra::typesupport is PUBLIC because the generated headers include
+    # astra/idl/idl_type_descriptor.hpp, which that module carries the include path for.
+    add_library(astra_rcl_test_messages STATIC)
+    astra_target_defaults(astra_rcl_test_messages)
     set_target_properties(astra_rcl_test_messages PROPERTIES POSITION_INDEPENDENT_CODE ON)
+    astra_generate_idl_types(TARGET astra_rcl_test_messages
+        IDLS "${CMAKE_CURRENT_SOURCE_DIR}/test/idl/rcl_test.idl" TYPE_SUPPORT_BRIDGE)
+    target_link_libraries(astra_rcl_test_messages PUBLIC astra::typesupport)
 
     # --- the second backend: a plugin, exactly like a product backend -------------
     # It is loaded through astra_rcl_init_options_t like Cyclone DDS is, so adding it
@@ -120,13 +109,22 @@ if (ASTRA_BUILD_TESTS)
         set(ASTRA_RCL_TEST_CYCLONE_PLUGIN_PATH "astra_rmw_cyclonedds_cpp-not-in-this-build")
     endif ()
 
+    # Tests that exercise the *default* backend need the plugin that matches
+    # ASTRA_RCL_DEFAULT_BACKEND_NAME (fastrtps, docs/03 D20).
+    if (TARGET astra_rmw_fastrtps_cpp)
+        set(ASTRA_RCL_TEST_DEFAULT_PLUGIN_PATH "$<TARGET_FILE:astra_rmw_fastrtps_cpp>")
+    else ()
+        set(ASTRA_RCL_TEST_DEFAULT_PLUGIN_PATH "astra_rmw_fastrtps_cpp-not-in-this-build")
+    endif ()
+
     # Backend independent tests: the fake backend, no DDS, no discovery.
-    foreach (_astra_rcl_test context take_mismatch wait_set timer publisher)
+    foreach (_astra_rcl_test context take_mismatch wait_set timer publisher publish_serialized)
         astra_add_test(MODULE astra_rcl NAME ${_astra_rcl_test}
             SOURCES test/test_${_astra_rcl_test}.cc
             DEPS astra_rcl_test_messages)
         target_compile_definitions(astra_rcl_${_astra_rcl_test}_test PRIVATE
             ASTRA_RCL_CYCLONEDDS_PLUGIN_PATH="${ASTRA_RCL_TEST_CYCLONE_PLUGIN_PATH}"
+            ASTRA_RCL_DEFAULT_PLUGIN_PATH="${ASTRA_RCL_TEST_DEFAULT_PLUGIN_PATH}"
             ASTRA_RCL_FAKE_BACKEND_PLUGIN_PATH="$<TARGET_FILE:astra_rcl_test_fake_backend_plugin>")
         target_include_directories(astra_rcl_${_astra_rcl_test}_test PRIVATE
             "${CMAKE_CURRENT_SOURCE_DIR}/test")
@@ -147,6 +145,7 @@ if (ASTRA_BUILD_TESTS)
         target_link_libraries(astra_rcl_log_sink_test PRIVATE Threads::Threads)
         target_compile_definitions(astra_rcl_log_sink_test PRIVATE
             ASTRA_RCL_CYCLONEDDS_PLUGIN_PATH="${ASTRA_RCL_TEST_CYCLONE_PLUGIN_PATH}"
+            ASTRA_RCL_DEFAULT_PLUGIN_PATH="${ASTRA_RCL_TEST_DEFAULT_PLUGIN_PATH}"
             ASTRA_RCL_FAKE_BACKEND_PLUGIN_PATH="$<TARGET_FILE:astra_rcl_test_fake_backend_plugin>")
         target_include_directories(astra_rcl_log_sink_test PRIVATE
             "${CMAKE_CURRENT_SOURCE_DIR}/test")
@@ -160,6 +159,7 @@ if (ASTRA_BUILD_TESTS)
                 DEPS astra_rcl_test_messages)
             target_compile_definitions(astra_rcl_${_astra_rcl_test}_test PRIVATE
                 ASTRA_RCL_CYCLONEDDS_PLUGIN_PATH="${ASTRA_RCL_TEST_CYCLONE_PLUGIN_PATH}"
+            ASTRA_RCL_DEFAULT_PLUGIN_PATH="${ASTRA_RCL_TEST_DEFAULT_PLUGIN_PATH}"
                 ASTRA_RCL_FAKE_BACKEND_PLUGIN_PATH="$<TARGET_FILE:astra_rcl_test_fake_backend_plugin>")
             target_include_directories(astra_rcl_${_astra_rcl_test}_test PRIVATE
                 "${CMAKE_CURRENT_SOURCE_DIR}/test")
@@ -179,7 +179,8 @@ if (ASTRA_BUILD_TESTS)
             C_EXTENSIONS ON)
         target_compile_options(astra_rcl_c_consumer_test PRIVATE -Wall -Wextra -Wpedantic)
         target_compile_definitions(astra_rcl_c_consumer_test PRIVATE
-            ASTRA_RCL_CYCLONEDDS_PLUGIN_PATH="${ASTRA_RCL_TEST_CYCLONE_PLUGIN_PATH}")
+            ASTRA_RCL_CYCLONEDDS_PLUGIN_PATH="${ASTRA_RCL_TEST_CYCLONE_PLUGIN_PATH}"
+            ASTRA_RCL_DEFAULT_PLUGIN_PATH="${ASTRA_RCL_TEST_DEFAULT_PLUGIN_PATH}")
         target_link_libraries(astra_rcl_c_consumer_test PRIVATE astra::rcl)
         add_dependencies(astra_rcl_c_consumer_test astra_rmw_cyclonedds_cpp)
         add_test(NAME astra_rcl.c_consumer COMMAND astra_rcl_c_consumer_test)

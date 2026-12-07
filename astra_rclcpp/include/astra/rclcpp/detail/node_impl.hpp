@@ -45,6 +45,8 @@ namespace astra
         namespace detail
         {
 
+            class GraphHeartbeat;
+
             /// One astra_rcl node plus the entity registry an executor reads.
             ///
             /// Ownership: a Node, its publishers, subscriptions and timers all share one
@@ -101,8 +103,19 @@ namespace astra
                 void add_timer(const std::shared_ptr<Timer>& timer);
 
                 /// The live entities, newest last; expired registrations are dropped.
+                std::vector<std::shared_ptr<PublisherBase>> publishers();
                 std::vector<std::shared_ptr<SubscriptionBase>> subscriptions();
                 std::vector<std::shared_ptr<Timer>> timers();
+
+                /// Attach the node's discovery heartbeat (§3.10).
+                ///
+                /// Weak on purpose: the Node handle owns the heartbeat, so the node state must
+                /// not keep it alive. shutdown() stops it through this pointer, which is how the
+                /// bye reaches a node finished by Context::shutdown().
+                void set_graph_heartbeat(const std::shared_ptr<GraphHeartbeat>& heartbeat);
+
+                /// Publish an immediate heartbeat when the endpoint set changed.
+                void notify_endpoints_changed();
 
             private:
                 std::shared_ptr<Context> context_;
@@ -113,10 +126,16 @@ namespace astra
                 mutable std::shared_mutex mutex_;
                 CallbackGroup::SharedPtr default_group_;
 
+                /// The heartbeat, or nothing when the node has none (§3.10). Guarded by
+                /// entities_mutex_ like the entity registry; the shared_ptr is taken out before
+                /// it is used, so a concurrent teardown cannot invalidate the object.
+                std::shared_ptr<GraphHeartbeat> graph_heartbeat();
+
                 std::mutex entities_mutex_;
                 std::vector<std::weak_ptr<PublisherBase>> publishers_;
                 std::vector<std::weak_ptr<SubscriptionBase>> subscriptions_;
                 std::vector<std::weak_ptr<Timer>> timers_;
+                std::weak_ptr<GraphHeartbeat> heartbeat_;
             };
 
         } // namespace detail

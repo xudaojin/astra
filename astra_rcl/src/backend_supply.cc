@@ -240,26 +240,30 @@ namespace astra
                     }
                     if (loaded)
                     {
-                        attempts.append(candidate).append(" -> loaded");
-                        // A plugin registers under the name it reports, which may differ from the
-                        // requested one; Find() after the load is the only reliable probe.
+                        // A plugin registers under the name it reports, which may differ from
+                        // the requested one; Find() after the load is the only reliable probe.
                         backend = registry.Find(name);
-                        if (backend == nullptr)
+                        if (backend != nullptr)
                         {
-                            std::string known;
-                            for (const std::string& registered_name : registry.Names())
-                            {
-                                if (!known.empty())
-                                {
-                                    known.append(", ");
-                                }
-                                known.append("'").append(registered_name).append("'");
-                            }
-                            *error = "library '" + candidate + "' loaded but no backend named '" + name +
-                                "' registered (known backends: " + (known.empty() ? "none" : known) + ")";
-                            return ASTRA_RCL_RET_NOT_FOUND;
+                            attempts.append(candidate).append(" -> loaded");
+                            break;
                         }
-                        break;
+                        // Loading a library that registers *another* backend is not a failure:
+                        // the candidate list routinely contains every backend this build
+                        // produced, and the requested one may come later. Keep looking.
+                        std::string known;
+                        for (const std::string& registered_name : registry.Names())
+                        {
+                            if (!known.empty())
+                            {
+                                known.append(", ");
+                            }
+                            known.append("'").append(registered_name).append("'");
+                        }
+                        attempts.append(candidate)
+                            .append(" -> loaded, registers ")
+                            .append(known.empty() ? "nothing" : known);
+                        continue;
                     }
                     attempts.append(candidate)
                         .append(" -> ")

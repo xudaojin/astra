@@ -19,6 +19,8 @@
  *****************************************************************************/
 #include "astra/logging/format.hpp"
 
+#include <cerrno>
+#include <climits>
 #include <cstdint>
 #include <cstdio>
 #include <ctime>
@@ -29,14 +31,17 @@
 #include <utility>
 #include <vector>
 
+#include <unistd.h>
+
 #include "astra/logging/detail/format.hpp"
-#include "astra/logging/severity.hpp"
+#include "astra/logging/kind.hpp"
 
 namespace astra::logging
 {
     namespace
     {
         constexpr int64_t kNanosecondsPerSecond = 1000000000;
+        constexpr int64_t kNanosecondsPerMillisecond = 1000000;
 
         /// One piece of a parsed pattern: either literal text or a field placeholder.
         struct Segment
@@ -45,12 +50,11 @@ namespace astra::logging
             {
                 kLiteral,
                 kTime,
-                kSeverity,
-                kLogger,
+                kLevel,
+                kProgressName,
                 kFile,
                 kLine,
-                kThreadId,
-                kProcessId,
+                kFunction,
                 kMessage,
             };
 
@@ -62,14 +66,54 @@ namespace astra::logging
         {
             std::string pattern;
             std::vector<Segment> segments;
+            /// The same pattern with the ProgressName component taken out; rendered while
+            /// set_progress_name_enabled(false) is in force.
+            std::vector<Segment> segments_without_progress_name;
+            /// True when the pattern already renders the component, so the optional
+            /// suffix of the same component is not appended a second time.
+            bool places_file_context = false;
+            bool places_function = false;
         };
 
-        /// Guards the two globals below. Reads take the mutex only to copy a
-        /// shared_ptr away; rendering happens outside it, so logging threads do not
-        /// serialise on each other while a formatter is being changed.
+        /// Guards every global below. Reads take the mutex only to copy a
+        /// shared_ptr away and to read the two switches; rendering happens outside
+        /// it, so logging threads do not serialise on each other while a formatter
+        /// is being changed.
         std::mutex g_format_mutex;
         std::shared_ptr<const CompiledPattern> g_compiled;
         Formatter g_formatter;
+        bool g_progress_name_enabled = true;
+        bool g_file_context_enabled = false;
+        bool g_function_name_enabled = false;
+
+        /// The ProgressName component: the process name, resolved once (see
+        /// detail::process_name()). Leaked on purpose: a log call from a static
+        /// destructor must not read a string that was already destroyed.
+        std::string* ResolveProcessName()
+        {
+            // glibc records basename(argv[0]) here at start-up.
+            if (program_invocation_short_name != nullptr && program_invocation_short_name[0] != '\0')
+            {
+                return new std::string(program_invocation_short_name);
+            }
+            // exec* with an empty argv leaves argv[0] unusable; the executable behind the
+            // /proc symlink is then the only true name.
+            char path[PATH_MAX];
+            const ssize_t length = ::readlink("/proc/self/exe", path, sizeof(path) - 1);
+            if (length > 0)
+            {
+                path[static_cast<std::size_t>(length)] = '\0';
+                return new std::string(detail::source_basename(path));
+            }
+            return new std::string("astra");
+        }
+
+        const char* ProgressName()
+        {
+            // One resolution per process, thread-safe, and the same value for every line.
+            static const std::string* const name = ResolveProcessName();
+            return name->c_str();
+        }
 
         Segment::Field FieldFromName(const std::string& name, bool* known)
         {
@@ -78,13 +122,13 @@ namespace astra::logging
             {
                 return Segment::Field::kTime;
             }
-            if (name == "severity")
+            if (name == "level")
             {
-                return Segment::Field::kSeverity;
+                return Segment::Field::kLevel;
             }
-            if (name == "logger")
+            if (name == "progress_name")
             {
-                return Segment::Field::kLogger;
+                return Segment::Field::kProgressName;
             }
             if (name == "file")
             {
@@ -94,13 +138,9 @@ namespace astra::logging
             {
                 return Segment::Field::kLine;
             }
-            if (name == "tid")
+            if (name == "function")
             {
-                return Segment::Field::kThreadId;
-            }
-            if (name == "pid")
-            {
-                return Segment::Field::kProcessId;
+                return Segment::Field::kFunction;
             }
             if (name == "message")
             {
@@ -108,6 +148,55 @@ namespace astra::logging
             }
             *known = false;
             return Segment::Field::kLiteral;
+        }
+
+        /// The same segments with the ProgressName component taken out.
+        ///
+        /// A disabled component may not leave its bracket pair behind: "[{progress_name}] "
+        /// becomes "" (not "[] "), and a space-separated "{progress_name} " loses its
+        /// space instead of gaining a second one. Compiled once together with the pattern,
+        /// so turning the component off never re-parses anything.
+        std::vector<Segment> WithoutProgressName(const std::vector<Segment>& segments)
+        {
+            std::vector<Segment> reduced;
+            reduced.reserve(segments.size());
+            /// Set by a dropped placeholder that took its opening bracket with it: the very
+            /// same bracket pair's closing "]" (and the space after it) goes next.
+            bool strip_closing_bracket = false;
+            for (const Segment& segment : segments)
+            {
+                if (segment.field == Segment::Field::kProgressName)
+                {
+                    const bool opened = !reduced.empty() && reduced.back().field == Segment::Field::kLiteral &&
+                                        !reduced.back().text.empty() && reduced.back().text.back() == '[';
+                    if (opened)
+                    {
+                        reduced.back().text.pop_back();
+                        strip_closing_bracket = true;
+                    }
+                    else if (!reduced.empty() && reduced.back().field == Segment::Field::kLiteral &&
+                             !reduced.back().text.empty() && reduced.back().text.back() == ' ')
+                    {
+                        reduced.back().text.pop_back();
+                    }
+                    continue;
+                }
+                Segment copy = segment;
+                if (strip_closing_bracket)
+                {
+                    strip_closing_bracket = false;
+                    if (copy.field == Segment::Field::kLiteral && !copy.text.empty() && copy.text.front() == ']')
+                    {
+                        copy.text.erase(0, 1);
+                        if (!copy.text.empty() && copy.text.front() == ' ')
+                        {
+                            copy.text.erase(0, 1);
+                        }
+                    }
+                }
+                reduced.push_back(std::move(copy));
+            }
+            return reduced;
         }
 
         std::shared_ptr<const CompiledPattern> Compile(const std::string& pattern)
@@ -128,6 +217,7 @@ namespace astra::logging
                 }
             };
 
+            bool places_time = false;
             for (std::size_t index = 0; index < pattern.size(); ++index)
             {
                 const char current = pattern[index];
@@ -152,13 +242,28 @@ namespace astra::logging
                     {
                         throw std::invalid_argument(
                             "astra_logging: unknown placeholder '{" + name +
-                            "}'; supported: {time} {severity} {logger} {file} {line} {tid} {pid} {message}");
+                            "}'; supported: {time} {level} {progress_name} {message} {file} {line} {function}");
                     }
                     flush_literal();
                     Segment segment;
                     segment.field = field;
                     compiled->segments.push_back(std::move(segment));
                     index = close;
+                    switch (field)
+                    {
+                    case Segment::Field::kTime:
+                        places_time = true;
+                        break;
+                    case Segment::Field::kFile:
+                    case Segment::Field::kLine:
+                        compiled->places_file_context = true;
+                        break;
+                    case Segment::Field::kFunction:
+                        compiled->places_function = true;
+                        break;
+                    default:
+                        break;
+                    }
                     continue;
                 }
                 if (current == '}' && index + 1 < pattern.size() && pattern[index + 1] == '}')
@@ -170,6 +275,16 @@ namespace astra::logging
                 literal.push_back(current);
             }
             flush_literal();
+
+            // The timestamp is a mandatory component: a pattern that would hide it is
+            // rejected instead of being silently rewritten, so the caller sees why.
+            if (!places_time)
+            {
+                throw std::invalid_argument(
+                    "astra_logging: the timestamp cannot be disabled; pattern '" + pattern +
+                    "' must contain {time} (the Timestamp, Level and Message components are always rendered)");
+            }
+            compiled->segments_without_progress_name = WithoutProgressName(compiled->segments);
             return compiled;
         }
 
@@ -186,22 +301,19 @@ namespace astra::logging
             case Segment::Field::kTime:
                 *line += detail::format_timestamp(record.stamp_ns);
                 return;
-            case Segment::Field::kSeverity:
+            case Segment::Field::kLevel:
             {
-                const char* ansi = use_color ? detail::severity_ansi_color(record.severity) : "";
+                const char* ansi = use_color ? detail::kind_ansi_color(record.kind) : "";
                 line->append(ansi);
-                *line += to_string(record.severity);
+                *line += to_string(record.kind);
                 if (use_color && ansi[0] != '\0')
                 {
                     *line += "\033[0m";
                 }
                 return;
             }
-            case Segment::Field::kLogger:
-                if (record.logger_name != nullptr)
-                {
-                    *line += record.logger_name;
-                }
+            case Segment::Field::kProgressName:
+                *line += detail::process_name();
                 return;
             case Segment::Field::kFile:
                 *line += detail::source_basename(record.file);
@@ -209,11 +321,8 @@ namespace astra::logging
             case Segment::Field::kLine:
                 *line += std::to_string(record.line);
                 return;
-            case Segment::Field::kThreadId:
-                *line += std::to_string(record.thread_id);
-                return;
-            case Segment::Field::kProcessId:
-                *line += std::to_string(record.process_id);
+            case Segment::Field::kFunction:
+                *line += (record.function != nullptr && record.function[0] != '\0') ? record.function : "unknown";
                 return;
             case Segment::Field::kMessage:
                 *line += record.message;
@@ -227,21 +336,21 @@ namespace astra::logging
 
     namespace detail
     {
-        const char* severity_ansi_color(Severity severity)
+        const char* kind_ansi_color(Kind kind)
         {
-            switch (severity)
+            switch (kind)
             {
-            case Severity::Trace:
+            case Kind::Trace:
                 return "\033[90m";
-            case Severity::Debug:
+            case Kind::Debug:
                 return "\033[36m";
-            case Severity::Info:
+            case Kind::Info:
                 return "\033[32m";
-            case Severity::Warn:
+            case Kind::Warn:
                 return "\033[33m";
-            case Severity::Error:
+            case Kind::Error:
                 return "\033[31m";
-            case Severity::Fatal:
+            case Kind::Fatal:
                 return "\033[1;31m";
             }
             return "";
@@ -263,11 +372,13 @@ namespace astra::logging
                 broken_down = std::tm{};
             }
             char stamp[64];
-            std::snprintf(stamp, sizeof(stamp), "%04d-%02d-%02d %02d:%02d:%02d.%09lld", broken_down.tm_year + 1900,
+            std::snprintf(stamp, sizeof(stamp), "%04d-%02d-%02d %02d:%02d:%02d.%03lld", broken_down.tm_year + 1900,
                           broken_down.tm_mon + 1, broken_down.tm_mday, broken_down.tm_hour, broken_down.tm_min,
-                          broken_down.tm_sec, static_cast<long long>(nanoseconds));
+                          broken_down.tm_sec, static_cast<long long>(nanoseconds / kNanosecondsPerMillisecond));
             return std::string(stamp);
         }
+
+        const char* process_name() { return ProgressName(); }
 
         const char* source_basename(const char* path)
         {
@@ -308,23 +419,74 @@ namespace astra::logging
         return (g_compiled != nullptr) ? g_compiled->pattern : kDefaultFormatPattern;
     }
 
+    void set_progress_name_enabled(bool enabled)
+    {
+        const std::lock_guard<std::mutex> lock(g_format_mutex);
+        g_progress_name_enabled = enabled;
+    }
+
+    bool progress_name_enabled()
+    {
+        const std::lock_guard<std::mutex> lock(g_format_mutex);
+        return g_progress_name_enabled;
+    }
+
+    void set_file_context_enabled(bool enabled)
+    {
+        const std::lock_guard<std::mutex> lock(g_format_mutex);
+        g_file_context_enabled = enabled;
+    }
+
+    bool file_context_enabled()
+    {
+        const std::lock_guard<std::mutex> lock(g_format_mutex);
+        return g_file_context_enabled;
+    }
+
+    void set_function_name_enabled(bool enabled)
+    {
+        const std::lock_guard<std::mutex> lock(g_format_mutex);
+        g_function_name_enabled = enabled;
+    }
+
+    bool function_name_enabled()
+    {
+        const std::lock_guard<std::mutex> lock(g_format_mutex);
+        return g_function_name_enabled;
+    }
+
     std::string format_record(const LogRecord& record, bool use_color)
     {
         std::shared_ptr<const CompiledPattern> compiled;
         Formatter formatter;
+        bool progress_name = true;
+        bool file_context = false;
+        bool function_name = false;
         {
             const std::lock_guard<std::mutex> lock(g_format_mutex);
             compiled = (g_compiled != nullptr) ? g_compiled : DefaultCompiled();
             formatter = g_formatter;
+            progress_name = g_progress_name_enabled;
+            file_context = g_file_context_enabled;
+            function_name = g_function_name_enabled;
         }
         if (formatter)
         {
-            return formatter(record, use_color);
+            std::string line = formatter(record, use_color);
+            // Hard rule, applied to a custom renderer too: no line without its stamp.
+            const std::string stamp = detail::format_timestamp(record.stamp_ns);
+            if (line.compare(0, stamp.size(), stamp) != 0)
+            {
+                line.insert(0, stamp + " ");
+            }
+            return line;
         }
 
+        const std::vector<Segment>& segments =
+            progress_name ? compiled->segments : compiled->segments_without_progress_name;
         std::string line;
         line.reserve(64 + record.message.size());
-        for (const Segment& segment : compiled->segments)
+        for (const Segment& segment : segments)
         {
             if (segment.field == Segment::Field::kLiteral)
             {
@@ -334,6 +496,20 @@ namespace astra::logging
             {
                 AppendField(&line, segment.field, record, use_color);
             }
+        }
+        if (file_context && !compiled->places_file_context)
+        {
+            line += " [";
+            line += detail::source_basename(record.file);
+            line += ':';
+            line += std::to_string(record.line);
+            line += ']';
+        }
+        if (function_name && !compiled->places_function)
+        {
+            line += " [";
+            line += (record.function != nullptr && record.function[0] != '\0') ? record.function : "unknown";
+            line += ']';
         }
         return line;
     }

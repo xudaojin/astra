@@ -26,5 +26,40 @@ namespace astra
 
         Participant::~Participant() = default;
 
+        Result Participant::CountEndpoints(const std::string& topic, EndpointCounts* counts) const
+        {
+            static_cast<void>(topic);
+            if (counts != nullptr)
+            {
+                *counts = EndpointCounts{};
+            }
+            return Result::Error(ErrorCode::kUnsupported,
+                                 "astra_rmw: Participant::CountEndpoints: this backend implements no DDS graph "
+                                 "query, so it cannot count endpoints");
+        }
+
+        Result Participant::GetParticipants(std::vector<ParticipantInfo>* out) const
+        {
+            if (out != nullptr)
+            {
+                out->clear();
+            }
+            return Result::Error(ErrorCode::kUnsupported,
+                                 "astra_rmw: Participant::GetParticipants: this backend implements no DDS graph "
+                                 "query, so it cannot list participants");
+        }
+
+        Result Participant::GetEndpointInfo(const std::string& topic, std::vector<EndpointInfo>* out) const
+        {
+            static_cast<void>(topic);
+            if (out != nullptr)
+            {
+                out->clear();
+            }
+            return Result::Error(ErrorCode::kUnsupported,
+                                 "astra_rmw: Participant::GetEndpointInfo: this backend implements no DDS graph "
+                                 "query, so it cannot describe endpoints");
+        }
+
     } // namespace rmw
 } // namespace astra

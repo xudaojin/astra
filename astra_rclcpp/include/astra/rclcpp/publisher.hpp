@@ -74,9 +74,9 @@ namespace astra
         {
             IntraProcessPolicy intra_process = IntraProcessPolicy::kDefault;
 
-            /// TypeSupport to use instead of type_support_of<T>().
+            /// TypeSupportHandle to use instead of type_support_of<T>().
             ///
-            /// Exists for two callers: a test that wraps the real TypeSupport in a
+            /// Exists for two callers: a test that wraps the real TypeSupportHandle in a
             /// counting decorator, and a host that owns its type support instances. It is
             /// per entity, because the RclCallScope of §4.2 installs it for the duration of
             /// every astra_rcl call of that entity.

@@ -38,6 +38,7 @@
 #include "astra/rmw_fastrtps/backend.hpp"
 #include "astra/rmw_fastrtps/detail/dds_error.hpp"
 #include "astra/rmw_fastrtps/detail/participant_state.hpp"
+#include "astra/rmw_fastrtps/detail/schema_topic_data_type.hpp"
 #include "astra/rmw_fastrtps/detail/wire_message.hpp"
 
 namespace astra
@@ -54,11 +55,18 @@ namespace astra
             } // namespace
 
             FastddsSubscription::FastddsSubscription(std::shared_ptr<ParticipantState> state, std::string topic,
-                                                     std::string type_name, std::string schema_hash, Qos qos,
-                                                     std::size_t capacity, eprosima::fastdds::dds::DataReader* reader) :
+                                                     std::string type_name, std::string schema_hash, bool typed,
+                                                     Qos qos, std::size_t capacity,
+                                                     eprosima::fastdds::dds::DataReader* reader,
+                                                     GraphEndpoint endpoint) :
                 state_(std::move(state)), topic_(std::move(topic)), type_name_(std::move(type_name)),
-                schema_hash_(std::move(schema_hash)), qos_(qos), capacity_(capacity), reader_(reader)
+                schema_hash_(std::move(schema_hash)), typed_(typed), qos_(qos), capacity_(capacity), reader_(reader),
+                endpoint_(std::move(endpoint)), guid_(endpoint_.guid)
             {
+                if (state_->graph != nullptr)
+                {
+                    state_->graph->AddLocalEndpoint(std::move(endpoint_));
+                }
             }
 
             FastddsSubscription::~FastddsSubscription()
@@ -70,6 +78,10 @@ namespace astra
                     static_cast<void>(state_->subscriber->delete_datareader(reader_));
                 }
                 reader_ = nullptr;
+                if (state_->graph != nullptr)
+                {
+                    state_->graph->RemoveLocalEndpoint(guid_);
+                }
             }
 
             bool FastddsSubscription::DrainLocked(Result* error, std::string* warning)
@@ -77,6 +89,21 @@ namespace astra
                 std::size_t attempts = 0;
                 while (attempts < capacity_ && buffered_.size() < capacity_)
                 {
+                    if (typed_)
+                    {
+                        const TakeStep step = TakeTypedStepLocked(error);
+                        ++attempts;
+                        if (step == TakeStep::kFailed)
+                        {
+                            return false;
+                        }
+                        if (step == TakeStep::kEmpty)
+                        {
+                            return true;
+                        }
+                        continue;
+                    }
+
                     // Caller allocated sample on purpose: take_next_sample() fills memory we own
                     // and no middleware loan has to be returned.
                     WireMessage wire;
@@ -140,6 +167,40 @@ namespace astra
                     buffered_.push_back(std::move(decoded.message));
                 }
                 return true;
+            }
+
+            FastddsSubscription::TakeStep FastddsSubscription::TakeTypedStepLocked(Result* error)
+            {
+                // A typed topic needs no identity check after the fact: DDS only matches this
+                // reader with writers of the type name the topic carries, so every sample the
+                // reader delivers is a sample of that type (docs/design "typed topic"). What is
+                // left is the copy the data type already made in deserialize().
+                TypedSample sample;
+                eprosima::fastdds::dds::SampleInfo info{};
+                const DdsReturnCode received = reader_->take_next_sample(&sample, &info);
+                if (received == DdsReturnCode::RETCODE_NO_DATA)
+                {
+                    return TakeStep::kEmpty;
+                }
+                if (received != DdsReturnCode::RETCODE_OK)
+                {
+                    *error = ReturnCodeFailure(received, "take_next_sample");
+                    return TakeStep::kFailed;
+                }
+                if (!info.valid_data)
+                {
+                    // A dispose or unregister notification carries no payload to deliver.
+                    ++disposed_;
+                    return TakeStep::kHandled;
+                }
+
+                SerializedMessage message;
+                // The DDS type name of a typed topic is the business type name, which is what the
+                // interface reports back; a schema hash does not exist for an IDL type.
+                message.type_name = type_name_;
+                message.payload = std::move(sample.bytes);
+                buffered_.push_back(std::move(message));
+                return TakeStep::kHandled;
             }
 
             void FastddsSubscription::ReportDropLocked(const char* reason, const std::string& detail,

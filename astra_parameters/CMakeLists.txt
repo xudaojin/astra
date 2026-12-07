@@ -13,40 +13,47 @@
 if (NOT COMMAND astra_add_module)
     message(FATAL_ERROR "astra_parameters: include astra_module.cmake first")
 endif ()
-if (NOT COMMAND astra_generate_messages)
+if (NOT COMMAND astra_generate_idl_types)
     message(FATAL_ERROR
-        "astra_parameters: astra_generate_messages is missing; astra_idl must be configured first")
+        "astra_parameters: astra_generate_idl_types is missing; astra_idl must be configured first")
 endif ()
-if (NOT COMMAND astra_find_protobuf)
-    include(astra_protobuf)
-endif ()
-astra_find_protobuf()
 find_package(Threads REQUIRED)
 
 # --- the parameter-event message package (astra.parameters.v1) ----------------
-# Its own target, like every other message package: the generated .astra.cc
-# registers the TypeSupport from a static initializer, which a static archive
-# would drop (docs/03 D12).
+# Its own target, like every other message package: astra_idl_gen emits the C++ structs,
+# the schema tables and the IdlTypeSupportOps table of every type, idlc -l c the DDS
+# descriptors (docs/07-idl-first-roadmap.md). TYPE_SUPPORT_BRIDGE adds
+# <stem>_type_support.cc, without which the event type could not be published
+# (docs/design/astra_typesupport.md §9.10).
 add_library(astra_parameters_events SHARED)
 # Same short-name rule as astra_add_module (docs/03 D10): in-tree alias and
 # installed name are identical, so a consumer never has to learn two spellings.
 add_library(astra::parameters_events ALIAS astra_parameters_events)
 set_target_properties(astra_parameters_events PROPERTIES EXPORT_NAME parameters_events)
 astra_target_defaults(astra_parameters_events)
-target_link_libraries(astra_parameters_events PUBLIC astra::typesupport astra::protobuf)
-astra_generate_messages(TARGET astra_parameters_events PROTOS proto/parameter_events.proto)
+astra_generate_idl_types(TARGET astra_parameters_events
+    IDLS "${CMAKE_CURRENT_SOURCE_DIR}/idl/parameter_events.idl" TYPE_SUPPORT_BRIDGE)
+target_link_libraries(astra_parameters_events PUBLIC astra::typesupport)
 # The generated headers live in the build tree and are deliberately not
 # installed: the message is an implementation detail of this module's event
 # publisher. Marking the directory BUILD_INTERFACE keeps an installed
-# astraTargets.cmake from pointing a consumer at a path that only exists here.
+# astraTargets.cmake from pointing a consumer at a path that only exists here, and
+# the DDS descriptor dependency is dropped from the interface for the same reason
+# astra_rclcpp drops it: the installed package must not name the vendored stack
+# (this target is installed, the message package is not).
+get_target_property(_astra_parameters_events_includes astra_parameters_events
+    INTERFACE_INCLUDE_DIRECTORIES)
+list(FILTER _astra_parameters_events_includes EXCLUDE REGEX "astra_generated_idl/astra_parameters_events")
+list(FILTER _astra_parameters_events_includes EXCLUDE REGEX "TARGET_PROPERTY:cyclone_dds")
 set_property(TARGET astra_parameters_events PROPERTY INTERFACE_INCLUDE_DIRECTORIES
-    "$<BUILD_INTERFACE:${CMAKE_CURRENT_BINARY_DIR}/astra_generated/astra_parameters_events>")
+    ${_astra_parameters_events_includes}
+    "$<BUILD_INTERFACE:${CMAKE_CURRENT_BINARY_DIR}/astra_generated_idl/astra_parameters_events>")
 set_target_properties(astra_parameters_events PROPERTIES
     INSTALL_RPATH "\$ORIGIN;\$ORIGIN/../${CMAKE_INSTALL_LIBDIR}")
 install(TARGETS astra_parameters_events EXPORT astraTargets
-    ARCHIVE DESTINATION ${CMAKE_INSTALL_LIBDIR}
-    LIBRARY DESTINATION ${CMAKE_INSTALL_LIBDIR}
-    RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR})
+    ARCHIVE DESTINATION ${CMAKE_INSTALL_LIBDIR} COMPONENT astra_parameters
+    LIBRARY DESTINATION ${CMAKE_INSTALL_LIBDIR} COMPONENT astra_parameters
+    RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR} COMPONENT astra_parameters)
 
 astra_add_module(NAME astra_parameters
     SOURCES
@@ -59,7 +66,6 @@ astra_add_module(NAME astra_parameters
     astra_parameters_events
     astra::logging
     astra::typesupport
-    astra::protobuf
     Threads::Threads)
 
 astra_add_header_check(MODULE astra_parameters)
@@ -72,9 +78,9 @@ if (ASTRA_BUILD_TESTS)
     # linked in but not attached.
     add_library(astra_parameters_test_messages SHARED)
     astra_target_defaults(astra_parameters_test_messages)
-    target_link_libraries(astra_parameters_test_messages PUBLIC astra::typesupport astra::protobuf)
-    astra_generate_messages(TARGET astra_parameters_test_messages
-        PROTOS test/proto/parameter_test.proto)
+    astra_generate_idl_types(TARGET astra_parameters_test_messages
+        IDLS "${CMAKE_CURRENT_SOURCE_DIR}/test/idl/parameter_test.idl" TYPE_SUPPORT_BRIDGE)
+    target_link_libraries(astra_parameters_test_messages PUBLIC astra::typesupport)
 
     if (TARGET astra_rmw_cyclonedds_cpp)
         set(_astra_parameters_plugin_path "$<TARGET_FILE:astra_rmw_cyclonedds_cpp>")

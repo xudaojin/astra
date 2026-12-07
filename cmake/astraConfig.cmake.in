@@ -9,11 +9,12 @@ find_dependency(Threads)
 include("${CMAKE_CURRENT_LIST_DIR}/astraTargets.cmake")
 
 # Message generation helper (present only when astra_idl was installed).
-if(EXISTS "${CMAKE_CURRENT_LIST_DIR}/astra_generate_messages.cmake")
-  include("${CMAKE_CURRENT_LIST_DIR}/astra_generate_messages.cmake")
-  if(NOT ASTRA_PROTOC_EXECUTABLE)
-    find_program(ASTRA_PROTOC_EXECUTABLE NAMES protoc)
-  endif()
+#
+# The IDL path is the only one since docs/03 D22, and without this include a
+# consumer would have to reach into <astra_DIR> by hand -- which is exactly what
+# an installed package must not require (docs/05-packaging.md section 5).
+if(EXISTS "${CMAKE_CURRENT_LIST_DIR}/astra_generate_idl_types.cmake")
+  include("${CMAKE_CURRENT_LIST_DIR}/astra_generate_idl_types.cmake")
 endif()
 
 check_required_components(astra)

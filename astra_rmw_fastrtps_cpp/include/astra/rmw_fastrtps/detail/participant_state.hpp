@@ -21,6 +21,7 @@
 #define ASTRA_RMW_FASTRTPS_SRC_PARTICIPANT_STATE_HPP_
 
 #include <map>
+#include <memory>
 #include <mutex>
 #include <set>
 #include <string>
@@ -32,6 +33,8 @@
 
 #include "astra/rmw/log_sink.hpp"
 #include "astra/rmw/types.hpp"
+#include "astra/rmw_fastrtps/detail/graph_cache.hpp"
+#include "astra/rmw_fastrtps/detail/schema_topic_data_type.hpp"
 
 namespace astra
 {
@@ -74,12 +77,33 @@ namespace astra
                 /// The sink installed at Init(); immutable, so it may be read without the lock.
                 const LogSink log_sink;
 
-                /// Discovery view: user topic -> business identity (docs/02-wire-protocol.md §7).
-                std::map<std::string, TopicNameAndType> topics;
+                /// The discovery view of the domain this participant lives in: the answers of
+                /// every graph query (docs/design §3.6, §4.6). Lives as long as the
+                /// ParticipantState, which is longer than the DDS participant that reports
+                /// into it.
+                std::shared_ptr<GraphCache> graph;
 
                 /// One DDS topic entity per encoded topic name; owned (and deleted) by the
                 /// participant, never by an individual writer or reader.
-                std::map<std::string, eprosima::fastdds::dds::Topic*> dds_topics;
+                ///
+                /// The DDS type travels with it: one topic name carries one type, so creating a
+                /// second topic of another type under one name is an error (docs/design
+                /// "typed topic", the same rule the Cyclone backend enforces).
+                struct DdsTopic
+                {
+                    eprosima::fastdds::dds::Topic* entity{nullptr};
+                    /// DDS type name the topic was created with: the envelope type or an IDL type.
+                    std::string type_name;
+                };
+                std::map<std::string, DdsTopic> dds_topics;
+
+                /// One registered SchemaTopicDataType per DDS type name, in this participant.
+                ///
+                /// The instance is created once per name and reused by every writer and reader of
+                /// that type, because the registration is what names the DDS type of the whole
+                /// participant (docs/design "typed topic"). Owned here so the instances live as long
+                /// as the DDS participant that registered them.
+                std::map<std::string, std::shared_ptr<SchemaTopicDataType>> schema_types;
 
                 /// Lazily created children of the DDS participant; deleted with it.
                 eprosima::fastdds::dds::Publisher* publisher{nullptr};
@@ -100,7 +124,7 @@ namespace astra
                 bool IsAliveLocked() const { return alive; }
 
                 /// Emit @p message through the sink. Must be called without holding @c mutex.
-                void Log(int severity, const std::string& message) const;
+                void Log(int level, const std::string& message) const;
             };
 
         } // namespace fastrtps

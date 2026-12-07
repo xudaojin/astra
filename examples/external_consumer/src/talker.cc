@@ -23,7 +23,8 @@
 #include <cstdio>
 #include <thread>
 
-#include "sensor.pb.h"
+// IDL 生成的头：全限定名 astra::demo::v1::SensorSample 的 "::" 换成 "_"。
+#include "astra_demo_v1_SensorSample.hpp"
 
 int main(int argc, char** argv)
 {
@@ -46,10 +47,11 @@ int main(int argc, char** argv)
 
     for (uint32_t index = 0; index < 10; ++index)
     {
+        // IDL 生成的类型是公开成员结构体（docs/08 §3）：赋值即设置字段。
         astra::demo::v1::SensorSample sample;
-        sample.set_value(100.0 + static_cast<double>(index));
-        sample.set_sensor_id("lidar-0");
-        sample.set_sequence(index);
+        sample.value = 100.0 + static_cast<double>(index);
+        sample.sensor_id = "lidar-0";
+        sample.sequence_number = index;
         publisher->publish(sample);
         std::this_thread::sleep_for(std::chrono::milliseconds(50));
     }

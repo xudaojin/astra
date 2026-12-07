@@ -28,7 +28,7 @@
 ///
 /// ```cpp
 /// #include <astra/rclcpp/rclcpp.hpp>
-/// #include "vehicle_state.pb.h"
+/// #include "astra_msg_VehicleState.hpp"   // astra_generate_idl_types(idl/vehicle_state.idl)
 ///
 /// int main(int argc, char** argv) {
 ///   astra::init(argc, argv);
@@ -36,22 +36,28 @@
 ///   auto publisher = node->create_publisher<astra::msg::VehicleState>(
 ///       "/vehicle/state", astra::QoS(10));
 ///   astra::msg::VehicleState message;
-///   message.set_speed(30.0);
+///   message.speed = 30.0;
 ///   publisher->publish(message);
 ///   astra::shutdown();
 ///   return 0;
 /// }
 /// ```
 
+// ALOG* is the only logging interface of the tree (docs/design/astra_rclcpp.md §3.7):
+// the streaming macros are pulled in here so a translation unit that includes this
+// umbrella header can log through a node logger without a second include.
+#include "astra/logging/alog.hpp"
+
 #include "astra/rclcpp/callback_group.hpp"
 #include "astra/rclcpp/context.hpp"
 #include "astra/rclcpp/exceptions.hpp"
 #include "astra/rclcpp/executor.hpp"
+#include "astra/rclcpp/graph.hpp"
 #include "astra/rclcpp/intra_process_manager.hpp"
-#include "astra/rclcpp/logging.hpp"
 #include "astra/rclcpp/node.hpp"
 #include "astra/rclcpp/publisher.hpp"
 #include "astra/rclcpp/qos.hpp"
+#include "astra/rclcpp/serialized_subscription.hpp"
 #include "astra/rclcpp/subscription.hpp"
 #include "astra/rclcpp/timer.hpp"
 #include "astra/rclcpp/type_support.hpp"
@@ -67,8 +73,10 @@ namespace astra
     using rclcpp::ContextOptions;
     using rclcpp::ensure_rcl;
     using rclcpp::Executor;
+    using rclcpp::GraphTopicName;
     using rclcpp::IntraProcessManager;
     using rclcpp::IntraProcessPolicy;
+    using rclcpp::kDiscoveryInfoTopic;
     using rclcpp::MultiThreadedExecutor;
     using rclcpp::Node;
     using rclcpp::Publisher;

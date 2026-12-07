@@ -140,7 +140,8 @@ int main(void)
 
     ret = astra_rcl_init_options_init(&options);
     CHECK(ret == ASTRA_RCL_RET_OK, "init_options_init returned %s", astra_rcl_ret_to_string(ret));
-    options.backend_library_path = ASTRA_RCL_CYCLONEDDS_PLUGIN_PATH;
+    // The default backend (docs/03 D20); resolved by name, whatever path it lives at.
+    options.backend_library_path = NULL;
     options.domain_id = 90;
 
     ret = astra_rcl_init_context(&context, &options);

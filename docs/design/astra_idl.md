@@ -1,17 +1,21 @@
 # astra_idl 模块详细设计
 
+> **状态提示（S6-2 / docs/03 D22）**：本模块的 protobuf 路径（`.proto` + `protoc` + `astra_gen` +
+> `astra_generate_messages()` + `google.protobuf.FileDescriptorSet`）已经**整体退场**。当前只有一条路径：
+> IDL（§9 起）。本文 §1–§3 与 §3.5 保留当时的 protobuf 设计作为历史，protobuf 相关段落一律按「已退场」阅读。
+
 > 契约来源：`docs/00-system-architecture.md` §3（依赖矩阵）、`docs/02-wire-protocol.md` §4/§5
 > （序列化与 schema hash）、`docs/03-decisions.md` D5/D6（超级构建、契约先于实现）。
 > 本文与实现不一致时以本文为准，先改本文再改代码。
 
 ## 1. 定位与边界
 
-一句话：**构建期工具链**，把 `.proto` 变成"protoc 生成的消息类 + Astra 类型元信息注册代码"，
-并把这件事包装成其他模块可以直接调用的 CMake 集成函数。
+一句话：**构建期工具链**，把 `.idl` 变成"C++ 成员结构体 + 运行期 schema 表 + 类型注册表"，
+并把这件事包装成其他模块可以直接调用的 CMake 集成函数（`astra_generate_idl_types`）。
 
 ### 1.1 做什么
 
-1. 通过 `protoc` 从 `.proto` 生成 `<stem>.pb.h` / `<stem>.pb.cc`（`astra_generate_messages` 负责调用）。
+1. （已退场）通过 `protoc` 从 `.proto` 生成 `<stem>.pb.h` / `<stem>.pb.cc`（`astra_generate_messages` 负责调用）。
 2. 提供生成器可执行文件 `astra_gen`：读 `protoc --descriptor_set_out --include_imports` 产出的
    `google.protobuf.FileDescriptorSet`，为每个**非 `google/` 前缀**的 proto 文件生成
    `<stem>.astra.hpp` / `<stem>.astra.cc`（类型名常量、schema hash 常量、`TypeSupport` 工厂、
@@ -21,6 +25,9 @@
 4. 提供 `astra_generate_messages(TARGET … PROTOS … [INCLUDE_DIRS …])` CMake 函数：构建目录内生成
    全部产物、自动建立对 `astra_gen` 的构建依赖、把生成物接入目标。
 5. 保证确定性：输出顺序按 proto 文件名排序、重复运行字节级一致；无消息的文件不产出任何文件。
+6. 唯一路径（IDL-first，见 §9）：`astra_idl_gen` 直接读 `.idl`，生成 C++ 成员结构体与运行期
+   schema 表（`astra::typesupport::TypeDescriptor`，契约见 `docs/08-type-model.md`）与 `types/` 注册表，
+   入口是 `astra_generate_idl_types()`。第 1–5 条描述的 protobuf 路径已随 S6-2 删除。
 
 ### 1.2 不做什么（职责边界）
 
@@ -35,7 +42,7 @@
 
 ### 1.3 依赖规则
 
-- 允许：Protobuf（运行库 + `protoc`）。
+- 允许：Cyclone IDL AST（仅构建期、PRIVATE，见 §2.4）。不再允许 Protobuf：D22 之后没有 protobuf 依赖。
 - 禁止：**任何运行期 Astra 模块**（`astra_rcutils`/`astra_rcpputils`/`astra_logging`/
   `astra_clock`/`astra_typesupport`/`astra_rmw`/`astra_rcl`/`astra_rclcpp`/`astra_parameters`）。
   唯一例外是 §7.3 的集成测试，它链接 `astra::typesupport` 验证生成代码契约，**不进公开符号、
@@ -48,8 +55,10 @@
 
 | 依赖                 | 版本/来源                                                               | 用途                                       | 不符合时的行为           |
 |--------------------|---------------------------------------------------------------------|------------------------------------------|-------------------|
-| libprotobuf（头 + 库） | 系统 3.21.12，经 `cmake/astra_protobuf.cmake::astra_find_protobuf()` 探测 | `astra_gen` 解析 `FileDescriptorSet`；生成物链接 | 配置期 `FATAL_ERROR` |
-| `protoc` 可执行文件     | 同上，`${ASTRA_PROTOC_EXECUTABLE}`                                     | 生成 `.pb.*` 与 descriptor set              | 配置期 `FATAL_ERROR` |
+| Cyclone IDL AST（`libcycloneddsidl`） | vendored Cyclone DDS 11.0.1 的 stage（`-DASTRA_IDL_CYCLONE_STAGE=` 可换外部安装） | `astra_idl_gen` 解析 `.idl`（§2.4） | 配置期 `FATAL_ERROR` |
+
+protobuf（`libprotobuf` + `protoc`）的两行已在 S6-2 删除（docs/03 D22）：本模块不再有 protobuf 依赖，
+也不再需要 protoc 插件（`protoc-gen-astra`）这条路。
 
 **硬约束（已核实）**：本机 `libprotoc` 无 dev 包，`google/protobuf/compiler` 头文件不存在，
 因此**不能写 protoc 插件**（`protoc-gen-astra`）。`astra_gen` 因此是一个独立进程：
@@ -58,51 +67,44 @@ protoc 只负责产出 descriptor set，Astra 侧的全部代码生成在本进�
 ### 2.2 Astra 模块依赖
 
 - 运行期：**无**。
-- 构建期：**无**（不使用 rcutils/rcpputils/logging/clock，不使用 `astra_add_module` 以外的工具）。
-- 生成物契约依赖：生成的 `.astra.cc` 引用 `astra::typesupport`（`ProtobufTypeSupport`、
-  `register_type_support`、`TypeSupportPtr`）。这是**产物契约**，不是 `astra_idl` 的依赖：
-  `astra_idl` 不包含、不链接、不安装 `astra_typesupport`。
+- 构建期：**无 Astra 模块**，只有 Cyclone IDL AST（§2.4）。
+- 生成物契约依赖：生成的 `<stem>_types.cc` / `<stem>_type_support.cc` 引用 `astra::typesupport` 的
+  schema 表与 ops 表类型。这是**产物契约**，不是 `astra_idl` 的依赖：`astra_idl` 不包含、不链接、
+  不安装 `astra_typesupport`。
 
 依赖方向：
 
 ```
-protoc ──(CLI)──> astra_gen ──(写出)──> <stem>.astra.{hpp,cc} ──(被编译)──> 用户目标
-   │                    │                                                    │
-   └── descriptor set ──┘                                            链接 astra::typesupport
-                                                                          (运行期类型注册)
+.idl --(libcycloneddsidl)--> astra_idl_gen --(写出)--> <stem>.hpp / <stem>_types.cc /
+                                                          <stem>_type_support.cc / types/*.json
+                                                                  |
+                                                        (被编译，链接 astra::typesupport)
 ```
 
-### 2.3 `libastra_idl.a` 对 protobuf 的依赖：PRIVATE + `$<LINK_ONLY:>` 传递
+### 2.3 `libastra_idl` 的第三方依赖：已退场（原 PRIVATE + LINK_ONLY 传递）
 
-`libastra_idl.a` 的 `.cc` 使用 protobuf（descriptor 解析、canonical set 序列化、SHA-256 输入），
-所以它必须声明这个依赖，否则安装出去的静态库不自洽：
+S6-2 之前 `libastra_idl` 私有链接 `astra::protobuf`（descriptor 解析、canonical set 序列化），
+本节描述那套 PRIVATE / LINK_ONLY 传递规则。protobuf 退场后（docs/03 D22）本模块的第三方依赖
+只剩 Cyclone IDL AST，它同样以 PRIVATE 方式链接（§2.4），安装出去的 `astra::idl` 不要求使用方
+看到任何第三方 include 目录或库。
 
-```cmake
-astra_add_module(NAME astra_idl … PRIVATE_DEPS astra::protobuf)
-```
+### 2.4 构建期依赖（仅 IDL 路径）：Cyclone IDL AST
 
-- 选 **PRIVATE**：唯一安装的公开头 `include/astra/idl/generator.hpp` 不含任何 protobuf 类型，
-  使用方不需要 protobuf 的 include 目录，也不应该被这个实现细节污染。
-- PRIVATE 依赖不会消失，它按模块库类型落地：
-    - **默认 SHARED**（`ASTRA_BUILD_SHARED=ON`）：protobuf 被链进 `libastra_idl.so` 自身
-      （DT_NEEDED），导出接口里不出现 protobuf，使用方写
-      `target_link_libraries(app PRIVATE astra::idl)` 即可。
-    - **静态**（`-DASTRA_BUILD_SHARED=OFF`）：CMake 把这层依赖记进导出接口，即
-      `INTERFACE_LINK_LIBRARIES: $<LINK_ONLY:astra::protobuf>`；使用方同样只写 `astra::idl`，
-      protobuf 由这条 LINK_ONLY 项带上最终链接行。
-      两种形态下消费方都**不需要、也不应该**再写一次 protobuf。
-- 构建树内同样成立：`astra_gen` 与不直接包含 protobuf 头的测试只链接 `astra::idl`，
-  protobuf 通过 LINK_ONLY 传递；直接包含 protobuf 头的测试（`test_schema_hash`、
-  `test_generate`）自己声明 `astra::protobuf`，因为它们需要的是 **include 目录**，
-  而 LINK_ONLY 刻意不传递 usage requirements。
-- `libastra_idl.a` 内部仍然是"未解析的 protobuf 符号 + 导出接口声明依赖"——静态库的正常形态；
-  自洽性判据是"链接 `astra::idl` 的消费者能否成功链接并运行"，由 §8.2 第 7 条的安装包消费者
-  验证守住。
-- 目标名：`cmake/astra_module.cmake` 用 `EXPORT_NAME` 把模块导出成**短名**，因此安装后的
-  消费者与构建树内一样写 `astra::idl`（`astra::protobuf` 同理）。
-- 安装后可直接运行：模块是 SHARED 时，`bin/astra_gen` 需要找到 `../lib/libastra_idl.so`，
-  因此 `astra_gen` 设置了 `INSTALL_RPATH $ORIGIN/../${CMAKE_INSTALL_LIBDIR}`（CMake 默认不给安装
-  目标写 RPATH）。静态构建下该 RPATH 无副作用。
+IDL 路径（§9）用 vendored Cyclone 的 IDL AST 库（上游导出为 `CycloneDDS::idl`，
+树内 stage 里是 `libcycloneddsidl` + `idl/*.h`）解析 `.idl`。它**只**被
+`src/idl_frontend.cc` 包含，且是 PRIVATE、**构建期**依赖：
+
+| 方面 | 说明 |
+|---|---|
+| 公开头 | `generator.hpp` / `idl_generator.hpp` / `idl_type_descriptor.hpp` 都不含任何 `idl/` 头，消费者 `#include <astra/idl/...>` 不会拉进 Cyclone |
+| 运行期 | 不变：`libastra_idl` 仍不参与任何一次收发，`libcycloneddsidl` 只在生成器进程里存在 |
+| 依赖来源 | 树内由 `astra_cyclonedds` 的 stage 提供（`<build>/third_party/cyclone`）；也可用 `-DASTRA_IDL_CYCLONE_STAGE` 指向已安装的 Cyclone DDS |
+| 构建顺序 | 全新 build 目录里 stage 尚未装出，此时用 `-L/-l` 命名库路径并由 `add_dependencies(astra_idl astra_cyclonedds_vendored)` 排序（Ninja 不接受"没有生成规则的链接输入"，见 `astra_idl/CMakeLists.txt` 注释） |
+| 换用外部 Cyclone | `-DASTRA_IDL_CYCLONE_STAGE=<install prefix>`：不再需要树内 stage |
+| 没有 protobuf-only 开关 | `include/astra/idl/idl_generator.hpp` 是公开头，装了头却没有实现是库无法兑现的契约，因此 IDL 路径不可关闭；只想要 protobuf 路径的环境应当不构建本模块 |
+
+分层的含义：模块顺序表里 `astra_cyclonedds` 在 `astra_idl` 之前，因此这条构建期依赖**不新增环**；
+但它是本模块第一次依赖另一个 Astra 模块（此前 §2.2 写的是"构建期无依赖"），故在此单列。
 
 ## 3. 对外接口契约
 
@@ -275,7 +277,7 @@ inline ::astra::typesupport::TypeSupportPtr astra_msg_type_support(VehicleState*
   函数体只调用本头文件前面已声明的 `astra_generated::<sym>_type_support()`。
 - 每个 message（含嵌套）各一个重载；enum/service 不生成钩子。
 
-### 3.5 `astra_generate_messages()` CMake 契约
+### 3.5 `astra_generate_messages()` CMake 契约（已退场，S6-2 删除）
 
 ```cmake
 astra_generate_messages(TARGET <target>
@@ -752,3 +754,423 @@ rm -rf build-idl
 2. **schema hash 的 payload 口径**：契约所有者裁定为 §4.2(b) 的"按拓扑序构造一个
    `FileDescriptorSet`、清除 source info、整体序列化一次"，`docs/02-wire-protocol.md` §5 同步更新；
    裸拼接与 whole-file 两种旧口径均已否决（理由见 §4.2(b)）。两模块的交叉验证值见 §5.4。
+
+## 9. IDL 生成路径（IDL-first，S1）
+
+### 9.1 与 protobuf 路径的关系：并存，不替换
+
+| | protobuf 路径 | IDL 路径 |
+|---|---|---|
+| 入口可执行文件 | `astra_gen` | `astra_idl_gen` |
+| CMake 函数 | `astra_generate_messages()` | `astra_generate_idl_types()` |
+| 输入 | `FileDescriptorSet`（protoc 产出） | `.idl`（内部先用 `cpp -x c -E` 展开 `#include`） |
+| 输出 | `<stem>.astra.hpp` / `.cc` | 每类型一个 `<full::name>.hpp` + 每输入一份 `<stem>_types.cc` |
+| 产物 | TypeSupport 工厂 + schema hash + 静态注册 | C++ 成员结构体 + 运行期 schema 表（`TypeDescriptor`） |
+| 运行期契约 | `ProtobufTypeSupport` / `register_type_support` | `astra::typesupport::TypeDescriptor`（`docs/08-type-model.md` §2） |
+
+两条路径共享同一套基础设施（模块库、参数解析风格、文件写出、确定性输出），但**互不改动**：
+`astra_gen`、`astra_generate_messages`、protobuf golden 与既有测试全部保留。迁移期两条路径同时可用，
+S5 改写 examples 时才决定谁退场。
+
+### 9.2 分层与前端适配层
+
+    .idl ──cpp -x c -E──► 平铺文本 + 行来源表 ──libcycloneddsidl──► AST
+                                                                     │
+                        idl_frontend.cc（全模块唯一接触 idlc AST 的文件）
+                                                                     │
+                                              TypeModel（拥有自己的 std::string）
+                                                                     │
+                            idl_codegen.cc ──► 每类型头 + <stem>_types.cc（C++ 投影）
+                          type_registry.cc ──► types/*.json（JSON 投影，§10）
+
+- **前端适配层**：`include/astra/idl/detail/idl_frontend.hpp` + `src/idl_frontend.cc`。
+  `extern "C"` 包装、`cpp` 预处理与行标记归一化、行号回映、模块合并、AST 遍历、拒绝判定
+  全部集中在这里；升级 Cyclone 只改这一个 `.cc`（加上头文件里的 `TypeModel` 定义）。
+- **其余代码只见 `TypeModel`**：codegen、generator、CLI、测试都不包含任何 `idl/` 头，也不认识
+  `idl_node_t` / `idl_pstate_t`。这是 `docs/07-idl-first-roadmap.md` 要求的"薄适配层"。
+
+### 9.3 预处理与"重开模块"
+
+1. AST 解析器**不认 `#include`**（`directive.c` 只处理 `#line` 与 `#pragma keylist`），
+   所以每个输入先独立跑一次 `cpp -x c -E`；`-I` 来自 `INCLUDE_DIRS` 加输入自身目录。
+2. cpp 的行标记 `# 5 "x.idl"` 归一化成 `#line 5 "x.idl"`：解析器拒绝行号 0，也拒绝
+   `<built-in>` / `<command-line>` 这类伪文件名。归一化的同时记下"平铺文本第 N 行对应哪个文件的
+   第几行"，于是：**语法错误由 idlc 自己打出 `file:line:col: 原因`**；AST 里发现的构造
+   （`@mutable`、`union`）也能反查回原始文件和行号。
+3. 解析后按**全限定名**合并：`#include` 与重开的 `module` 会产生同名兄弟节点，按作用域合并后一个
+   类型只产出一份描述符；同名不同定义直接报错（报错里给出两个文件名）。
+4. **归属规则**：类型由声明它的那个输入的 `<stem>_types.cc` 定义；只通过 `#include` 进来、没有
+   对应输入文件的类型归第一个把它拉进来的输入。于是每个 `_descriptor` 有且只有一个定义，
+   `base.idl` + `main.idl` 同时列出时不会出现重复符号。
+5. `typedef` 按底层类型展开（`idl_strip`），不生成别名类型。
+
+### 9.4 生成的 C++ 类型（`docs/08-type-model.md` §3 的形状）
+
+    namespace aos { namespace status { namespace msg {
+
+    struct DeviceInfo
+    {
+        std::string model;
+        int32_t cores = 0;
+        float usage_percent = 0.0F;
+        std::vector<float> core_usage_percent;
+    };
+
+    extern const ::astra::typesupport::TypeDescriptor DeviceInfo_descriptor;
+
+    inline const ::astra::typesupport::TypeDescriptor* astra_idl_type_descriptor(const DeviceInfo*)
+    {
+        return &DeviceInfo_descriptor;
+    }
+
+    extern "C" const ::dds_topic_descriptor aos_status_msg_DeviceInfo_desc;
+
+    inline const ::dds_topic_descriptor* astra_idl_dds_descriptor(const DeviceInfo*)
+    {
+        return &aos_status_msg_DeviceInfo_desc;
+    }
+
+    } } }  // namespace aos::status::msg
+
+- 成员映射即 §3：`sequence<T>` → `std::vector<T>`、`string` / `string<n>` → `std::string`、
+  `T[N]` → `std::array<T, N>`；标量带 `= 0` / `= 0.0F` / `= false` 默认值，**定长数组带 `{}`**，
+  字符串与 sequence 默认构造。`{}` 是必需项而不是风格：`std::array` 自身没有默认成员初始化，
+  少了它 `T value;` 的数组元素是未初始化内存，而码器会把它当数据发出去
+  （`docs/design/astra_typesupport.md` §9.9 的移交项，本阶段已修）。
+- `astra_idl_type_descriptor(const T*)` 是**描述符的 ADL 访问器**（与 protobuf 路径的
+  `astra_msg_type_support(T*)` 同构）：放在类型自己的命名空间里，于是
+  `astra::typesupport::TypeSupport<T>` 的默认构造能通过参数相关查找拿到表，不必由调用方注入
+  （`docs/design/astra_typesupport.md` §9.1）。每个类型（含枚举）各一个，紧随其 `extern` 声明。
+- `astra_idl_dds_descriptor(const T*)` 与 `extern "C"` 那行是**真实 DDS 类型**的那一半（§9.10）：
+  `idlc -l c` 为同一个 `.idl` 生成 `dds_topic_descriptor_t`，符号名是拍平的全限定名加 `_desc`
+  （`aos::status::msg::DeviceInfo` → `aos_status_msg_DeviceInfo_desc`），**由生成器算出来**，使用方从不手写。
+  它是 `astra::typesupport::TypeSupport<T>::DdsDescriptor()` 的 ADL 钩子，与 `astra_idl_type_descriptor` 同构。
+- 前置声明 `struct dds_topic_descriptor;` 放在**全局作用域**，访问器返回 `::dds_topic_descriptor*`：写在命名
+  空间里的 elaborated-type-specifier 会给每个命名空间各造一个新的不完整类型，那样两边就不是同一个类型。
+  生成头因此仍不需要 `dds/dds.h`，只做序列化的 TU 不会被拉进 DDS 头。
+- 枚举没有 DDS 类型（`idlc -l c` 不为枚举生成描述符），因此只有结构体带这个钩子。
+- `@optional T` → `std::optional<T>`：has 信息进 C++ 类型本身（S0 结论），同时 `is_optional` 进制表。
+- 引用其它结构体/枚举用 `::aos::status::msg::X` 全限定名，并 `#include` 对应生成头，因此每个生成头
+  **自成一体**（可单独编译，也满足头文件自包含检查的同一标准）。
+- 枚举生成 `enum class X : int32_t`（`docs/08-type-model.md` §5：按底层 int32 编码）。
+- **生成头里没有 `using TypeSupport = ...` 成员别名**。D23 之前这是**硬约束**：擦除类
+  `astra::typesupport::TypeSupport` 与 IDL 码器模板同名，使用方 TU 一旦看到 class，生成头写出模板名就报
+  "is not a template"（S6a 的验收项就是这么撞出来的）。**D23 把擦除类改名为 `TypeSupportHandle` 之后这条硬理由已消失**，
+  两个名字可以共处一个 TU（`astra_typesupport.type_support_handle_tu` 用例钉住），所以现在只是**没必要**加：
+  码器靠 ADL 钩子 `astra_idl_type_support_ops(const T*)` 取得表，`TypeSupport<T>` 由需要实例化码器的 TU 自己 include。
+  生成头因此只 include `astra/idl/idl_type_descriptor.hpp`（`TypeDescriptor` / `FieldDescriptor` / `FieldKind` / `Extensibility`）
+  与 `astra/idl/idl_type_support_ops.hpp`（ops 契约：纯函数指针，不依赖 astra_typesupport），仍自成一体、不拉进 DDS 头。
+- 生成文件带 Waytous 许可头与 `GENERATED FILE - DO NOT EDIT`。protobuf 路径的历史输出不带许可头，
+  本次**未改动**它（改它会动 6 份 protobuf golden，与本任务无关）。
+
+### 9.5 schema 表 ABI
+
+一个输入一份 `<stem>_types.cc`（`status.idl` → `status_types.cc`），内容是
+`astra::typesupport::TypeDescriptor` / `FieldDescriptor` 的**定义**；对应的头文件里是 `extern` 声明。
+字段表按 IDL 声明顺序：
+
+    const ::astra::typesupport::FieldDescriptor aos_status_msg_DeviceInfo_fields[] = {
+        {"model", 0, ::astra::typesupport::FieldKind::kString8, false, -1, nullptr, nullptr,
+         ::astra::typesupport::FieldKind::kBool},
+        {"core_usage_percent", 3, ::astra::typesupport::FieldKind::kSequence, false, -1, nullptr, nullptr,
+         ::astra::typesupport::FieldKind::kFloat32},
+        // ...
+    };
+
+| 字段 | 取值规则 |
+|---|---|
+| `id` | 成员带 `@id(N)` 时取 `N`；否则取**声明序号**（0 起），与 §2 原文一致（不是 XTypes 的 autoid 续号） |
+| `kind` | 成员自身种类：容器为 `kSequence` / `kArray`，其余为标量 / `kString8` / `kStruct` / `kEnum` |
+| `bound` | sequence 上界、array 长度；无界为 `-1`。`string<n>` 的上界**不进制表**（C++ 侧统一 `std::string`） |
+| `element` | 元素或引用类型是构造类型时指向它的 `_descriptor`；标量元素`nullptr`（元素的种类由 `element_kind` 给出，见下一行） |
+| `is_optional` | `@optional` |
+| `next` | 本期恒 `nullptr`（`map` 的 value 槽位保留） |
+| `element_kind` | `docs/08-type-model.md` §7.1 追加的第 8 槽：`kind` 为 `kSequence`/`kArray`/`kMap` 时填元素（map 为 key）的 `FieldKind`，复合元素同时由 `element` 指向其描述符；其它 `kind` 下填 `kBool` 占位 |
+| `extensibility` | `@appendable` → `kAppendable`；`@final` / 未标注 → `kFinal`；`@mutable` 直接拒绝 |
+| `is_enum` / `literal_*` | 枚举置 `true` 并给字面量表；结构体为 `false` + 三个空值 |
+| `discriminator_kind` | 联合体判别式类型。本期不生成联合体，恒 `kBool`（§2 没有"未使用"取值） |
+| `schema_hash` | S6a 追加的尾部成员（§6 允许尾部追加）：该类型的 wire identity，32 位小写十六进制，与 Python 类的 `__astra_schema_hash__`、
+注册表 JSON 推出的 digest **同一个数**（§10.7）。生成表恒有值；手写表可为 `nullptr`，此时 `TypeSupportPtr` 适配层拒绝它 |
+
+结构体成员数为 0 时 `fields = nullptr`、`field_count = 0`（C++ 没有零长数组）。
+描述符与字段表都是静态存储、无运行期分配，两个 DDS 后端可以共享同一份表（§4 的"唯一共用产物"）。
+
+### 9.6 CMake 契约
+
+    astra_generate_idl_types(TARGET <target>
+                             IDLS <a.idl> [<b.idl> ...]
+                             [INCLUDE_DIRS <dir> ...]
+                             [TYPE_SUPPORT_BRIDGE]
+                             [INSTALL_REGISTRY PACKAGE <name>])
+
+- 生成物落在 `<build>/<模块目录>/astra_generated_idl/<target>/`；`<stem>_types.cc` 加入目标，
+  生成目录设为该目标的 `PUBLIC` include 目录。
+- 除 `<stem>_types.cc` 外，每个输入还产出一份 `<stem>_type_support.cc`（该输入的每个结构体一张
+  `astra::typesupport::IdlTypeSupportOps` 表，见 `docs/design/astra_typesupport.md` §9.10）。
+  它**只在 `TYPE_SUPPORT_BRIDGE` 打开时**编进目标：那是唯一实例化 XCDR1 码器的 TU，因此也把
+  `astra::typesupport` 拉进该目标的依赖；纯生成/纯描述符的目标（golden、schema 表用例）不需要它。
+  两个 `.cc` 都是同一条自定义命令的 `OUTPUT`，所以 Ninja 不会缺规则。
+- 同一次运行还产出类型注册表 `<gen_dir>/types/`，并由本函数装进
+  `<prefix>/share/astra/types/`（`COMPONENT astra_idl`）：JSON 布局、一致性规则与版本纪律见 §10。
+- 必须在 `add_executable()` / `add_library()` 之后调用（同 `astra_generate_messages`）；
+  两种函数可以在同一个目标上并存。
+- 消费者需要能 `#include <astra/idl/idl_type_descriptor.hpp>`（安装物里带）。
+- 树内用 `astra_idl_gen` 目标；只有安装包时回退 `find_program(astra_idl_gen)`（与 protobuf 路径同构）。
+- `IDLS` 要列出该目标需要的每个 `.idl`：重复列同一批文件不会重复生成（§9.3 第 4 条）。
+- **同一批 `.idl` 还会跑一次 `idlc -l c`**（§9.10）：C 代码写进 `<gen_dir>/dds/`、作为源文件编进目标，
+  该目录设为 `SYSTEM PUBLIC` include 目录（测试要 `#include "status.h"` 才能拼出 C 样本）。因此目标
+  还需要 Cyclone DDS 的 C 库（树内 `cyclone_dds::ddsc`；安装包场景回退 `find_package(CycloneDDS)`）
+  和一个 C 编译器（函数先用 `check_language(C)` 探测，没有就 `FATAL_ERROR`，不会静默少一半产物）。
+  `idlc` 取自 `cyclone_dds::idlc` 目标；安装包场景回退 `ASTRA_IDLC_EXECUTABLE` 或 `find_program(idlc)`。
+  vendored 场景另外 `add_dependencies(<target> astra_cyclonedds_vendored)`：`idlc` 二进制是那条
+  ExternalProject 装出来的。
+- `idlc` 一次只吃一个文件，所以每个输入各一条自定义命令；它们共用同一个 `dds/` 目录，因为被 `#include`
+  的那个 `.idl` 生成的 C 头会再 `#include` 兄弟头（`probe_main.h` → `probe_base.h`）。
+- **限制**：两个输入同名（不同目录下的 `status.idl`）会争同一个 `dds/<stem>.c`；生成器本身也拒绝同名
+  的 `<stem>_types.cc`（§9.7），两者一致。
+- 生成的 C 代码是第三方输入：它不经本模块的告警开关编译，零告警口径只覆盖本模块自己的代码。
+
+### 9.7 诊断与拒绝矩阵
+
+所有拒绝都写 `<file>:<line>: <原因>` 到 stderr，`astra_idl_gen` 退出码 1（用法错误 2）：
+
+| 输入 | 行为 |
+|---|---|
+| `@mutable` | 拒绝（S2 未实现 EMHEADER 长度前缀编码，`docs/08-type-model.md` §5 明确"生成器遇到直接报错"） |
+| `map<K,V>` | 拒绝（vendored idlc 11.0.1 没有 IDL 4.2 `map`，报错里给替代写法 `sequence<struct{K key; V value;}>`） |
+| `union` | 拒绝（S1 不生成联合体） |
+| `bitmask`（被成员使用时） | 拒绝 |
+| `wchar` / `wstring` / `long double` | 拒绝 |
+| 多维数组、`sequence<sequence<T>>` | 拒绝（schema 表表达不了嵌套容器） |
+| 未解析的 `#include` | 拒绝（`cpp` 的 `file:line:col: fatal error`） |
+| 语法错误 | 拒绝（idlc 自己的 `file:line:col: syntax error`） |
+| 同一输入列两次 / 两个输入产生同名 `_types.cc` | 拒绝 |
+
+支持：`@final` / `@appendable`、`@optional`、`typedef`（按底层类型展开）、枚举、嵌套结构体、
+`sequence<T>`、`T[N]`、`string` / `string<n>`、全部整型/浮点/布尔/`octet`/`char`。
+
+### 9.8 测试
+
+| CTest | 内容 |
+|---|---|
+| `astra_idl.idl_golden` | 用 `spike/idl_first/status.idl` 与 `test/idl/annotated.idl` 生成，逐字节对比 `test/golden/idl/` 与 `test/golden/idl/annotated/`（后者钉住 `{}` 与 `element_kind` 槽位）；重复运行字节一致；输出顺序与退出码契约 |
+| `astra_idl.idl_frontend` | `@mutable` / `map` / `union` / 语法错误 / 未解析 `#include` 各一例（断言信息含文件名与行号）；`#include` + 重开模块合并后不重复、嵌套引用正确 |
+| `astra_idl.idl_fields` | 用 `astra_generate_idl_types()` 把生成的类型与 schema 表编进测试目标，断言 9 个 struct 的 `full_name`、字段数、字段名/kind/bound/order 与 IDL 一致；`element_kind` 覆盖 `sequence<float>`、`sequence<string>`、`sequence<DiskInfo>`（`kStruct` + `element` 指针）、`float[4]`（`kArray` + `kFloat32`）与枚举元素（`annotated.idl` 的 `sequence<Color>`）；并断言默认构造的结构体里定长数组成员为 0；`EveryStructCarriesTheDdsDescriptorOfItsOwnType` 断言 `astra_idl_dds_descriptor()` 返回的正是 idlc 产出的那个符号（`aos_status_msg_DeviceInfo_desc`、`probe_main_Payload_desc`、`demo_Annotated_desc`），且描述符的 `m_typename` 等于 IDL 全限定名、与 schema 表的 `full_name` 一致（§9.10） |
+| `astra_idl.type_registry` | 类型注册表（§10）：`examples/idl/status.idl` 的 9 条索引与路径、`DeviceInfo` 的 8 个成员（`core_usage_percent` = `sequence` + `float32`）、`StatusSnapshot.device` 的 `struct` + `type`、`annotated.idl` 枚举的 `underlying`/`literals`，以及 JSON 与编进目标的 `TypeDescriptor` 逐成员比对 |
+
+`test/golden/idl/` 沿用 `test/golden/.clang-format`（`DisableFormat: true`）：这些文件是生成器输出，
+格式化会破坏逐字节断言。
+
+### 9.9 限制与 S2 输入
+
+1. **标量元素的 kind 已由 `FieldDescriptor::element_kind` 补齐**（`docs/08-type-model.md` §7.1，
+   本阶段落地）：`sequence<float>` 的"元素是 float"现在只靠表就可达，标量元素仍是
+   `element == nullptr`。`astra_idl.idl_fields` 固定了四类元素的取值（标量 / 字符串 / 结构体 / 枚举）。
+2. **`@mutable` / `map` / `union`** 未支持（§9.7）。
+3. **不生成 XTypes / TypeObject**：Cyclone 后端吃的是 `idlc -l c` 生成的 `dds_topic_descriptor_t`，
+   本模块不自己算 cdr ops；两者的连接点是 §9.10（生成器给出访问器，C 代码由 CMake 函数编进目标）。
+4. **不生成 DDS 键与实例状态**、**字符串上界不入库**（`docs/08-type-model.md` §6 的"不覆盖"范围）。
+5. 输出顺序：类型按 IDL 声明顺序，输入按 `IDLS` 列出顺序；同一输入内跨命名空间时按命名空间排序分组。
+6. **`@id` 与隐式序号可能撞号**：§9.5 的规则是"显式 `@id` 优先，其余取声明序号"（docs/08 §2 原文），
+   于是 `@id(7)` 之后第 8 个成员（序号 7）会与它同号。本期按原文实现、不额外校验；若 S2 需要
+   id 严格唯一，应在生成器里加一条冲突校验（属规则补充，需先改 docs/08）。
+
+### 9.10 `idlc -l c`：同一次生成里的真实 DDS 类型
+
+IDL 类型要**成为**一个真实 DDS 类型，只差一份 `dds_topic_descriptor_t`（含 XTypes 元数据）——
+这是 `idlc -l c` 的产物，本模块不自己算 cdr ops（`docs/07-idl-first-roadmap.md` §8.4 第 3 条）。
+于是同一个 `.idl` 在一次构建里走两条互不干扰的生成路径，两条都以它为准：
+
+    x.idl ──astra_idl_gen──►  C++ 结构体 + schema 表（XCDR1 码器的输入）
+      └───idlc -l c────────►  C 结构体 + dds_topic_descriptor_t（DDS 类型的身份）
+
+| 方面 | `astra_idl_gen` | `idlc -l c` |
+|---|---|---|
+| 产物 | `<full::name>.hpp`（每类型）+ `<stem>_types.cc`（每输入） | `<stem>.h` / `<stem>.c`（每输入） |
+| 落在哪 | `<gen_dir>/` | `<gen_dir>/dds/` |
+| 谁编进目标 | `astra_generate_idl_types()` 加 `.cc` | 同函数加 `.c`（需要 C 编译器） |
+| 描述符符号 | 生成器**算**出名字并声明 | 由 idlc 定义（C 符号被拍平） |
+
+**拍平规则**：全限定名把 `::` 换成 `_`，再拼 `_desc`。
+
+    aos::status::msg::DeviceInfo  →  aos_status_msg_DeviceInfo_desc
+    probe::main::Payload          →  probe_main_Payload_desc
+    demo::Annotated              →  demo_Annotated_desc
+
+这条规则由生成器执行，**使用方从不手写符号名**：生成头里只出现访问器，符号由生成器填进去。
+`astra_idl.idl_fields` 的 `EveryStructCarriesTheDdsDescriptorOfItsOwnType` 把"生成器算的名字"与"idlc
+实际发出的符号"逐个比对，因此规则一旦漂移就会红。
+
+**生成的访问器**（§9.4）：
+
+    struct dds_topic_descriptor;                                  // 全局作用域的前置声明
+    ...
+    extern "C" const ::dds_topic_descriptor aos_status_msg_DeviceInfo_desc;
+    inline const ::dds_topic_descriptor* astra_idl_dds_descriptor(const aos::status::msg::DeviceInfo*)
+    {
+        return &aos_status_msg_DeviceInfo_desc;
+    }
+
+- 与 `astra_idl_type_descriptor(const T*)` **同构、同命名空间**：ADL 从 `T` 找到它，
+  `astra::typesupport::TypeSupport<T>::DdsDescriptor()` 就是它的转发（`docs/design/astra_typesupport.md`
+  §9.4 之后的访问器）。
+- 前置声明放全局作用域，返回类型写 `::dds_topic_descriptor`；写成命名空间内的
+  `struct dds_topic_descriptor*` 会**新声明**一个同名不完整类型，两个指针就不同型、也不再是 Cyclone 的 tag。
+- 生成头不 include `dds/dds.h`：只做序列化的 TU 不该被拉进 DDS 头（与 `astra/idl/idl_type_descriptor.hpp`
+  的"零依赖"口径一致）。
+- 没有 DDS 描述符的类型（枚举）不带这个钩子，`DdsDescriptor()` 对它们返回 `nullptr`。
+
+**谁用它**：Cyclone 后端按"类型支持是否提供 `DdsDescriptor()`"决定走真实 DDS 类型还是信封
+（`docs/design/astra_rmw_cyclonedds_cpp.md` §3.6，"类型即开关"）；Fast DDS 后端同一份 schema 表走
+它自己的 `TopicDataType`，不经过这里。
+
+**测试**：`astra_idl.idl_fields`（上表）、`astra_typesupport.idl_type_support_cyclone` 的
+`ExposesTheDdsDescriptorOfTheGeneratedType`（`TypeSupport<T>::DdsDescriptor()` 与 C 符号相等、`m_typename`
+等于 `TypeName()`、手写结构体返回 `nullptr`）。
+
+## 10. 类型注册表（`docs/09-type-registry.md` 的落地）
+
+### 10.1 一份模型，三个投影
+
+`ros2 topic echo` 能打印任意消息，靠的是**消息包已安装**（rosidl 的 introspection typesupport）。
+我们没有 rosidl，于是把同一份 `TypeModel` 再投影一份 JSON 随 `astra_idl` 安装：任何进程（含
+Python 工具）只读 JSON 就能解码，**不需要链接用户的 C++ 类型**。这是"安装消息包"在 Astra 里的
+等价物（`docs/09-type-registry.md` §1）。
+
+    TypeModel ─┬─► <full::name>.hpp      C++ 成员结构体（编解码的入口）
+               ├─► <stem>_types.cc       TypeDescriptor schema 表（C++ 运行期，§9.5）
+               └─► types/*.json          JSON 注册表（跨语言，安装后即"消息包"）
+
+三个投影由**同一次** `generate_idl()` 产出（`render_idl_types()` 之后紧跟
+`render_type_registry()`，入参是同一个 `FrontendResult`），所以不存在第二套类型模型：
+JSON 里没有 schema 表里没有的东西，也没有反过来。
+
+### 10.2 产物与布局
+
+    <out>/types/index.json                   type_name -> <stem>/<mangled>.json
+    <out>/types/<idl-stem>/<mangled>.json    每类型一个
+
+`<out>` 是 `astra_idl_gen -o` 的目录（构建期即 `<gen_dir>`）。`<mangled>` 与头文件名同源
+（全限定名把 `::` 换成 `_`），`<idl-stem>` 与 `idl_file` 取该类型的**归属输入**（§9.3 第 4 条：
+声明它的输入，或第一个把它 `#include` 进来的输入）。于是目录名永远是"定义它的那份
+`<stem>_types.cc`"的 stem：注册表不会有只在 JSON 里出现的分组，`_descriptor` 的定义点与 JSON
+的位置一一对应。`index.json` 的条目按类型名排序，因此索引与 `IDLS` 的列出顺序无关；同输入两次
+运行逐字节一致（§5.2）。
+
+单类型文件的键（`docs/09-type-registry.md` §3 冻结）：`schema_version`、`type_name`、
+`idl_file`、`extensibility`、`fields`；枚举**额外**带 `underlying`（恒 `int32`，与生成的
+`enum class X : int32_t` 及 `literal_values` 一致）与 `literals`。
+
+成员键的顺序固定为 `name`、`id`、`kind`、[`type`]、[`element_kind`、[`type`]、`bound`]、
+[`optional`]：
+
+- `type`：`kStruct`/`kEnum`/`kUnion` 成员写引用类型的全限定名；容器元素是复合类型时，
+  `type` 跟在 `element_kind` 后面（`sequence<DiskInfo>` →
+  `"element_kind": "struct", "type": "aos::status::msg::DiskInfo"`）。
+- `bound`：只在容器上出现，无界写 `-1`——解码器必须能区分"无界"与"可以预分配的上界"。
+- `optional`：只在为 `true` 时出现（缺省等价 `false`）。
+- 枚举文件也带 `"fields": []`：消费端对结构体和枚举都走同一个 `fields` 数组，用
+  `underlying`/`literals` 的有无区分两者。
+
+`kind` / `element_kind` 的取值是 `FieldKind` 的小写名，一一对应：
+
+    kBool→bool  kInt8→int8  kUInt8→uint8  kInt16→int16  kUInt16→uint16
+    kInt32→int32  kUInt32→uint32  kInt64→int64  kUInt64→uint64
+    kFloat32→float32  kFloat64→float64  kChar8→char8  kString8→string
+    kEnum→enum  kStruct→struct  kUnion→union  kSequence→sequence
+    kArray→array  kMap→map
+
+`extensibility` 同样取 `Extensibility` 的小写名（`final` / `appendable` / `mutable`）。
+`kUnion`/`kMap` 目前只出现在映射表里：生成器拒绝 union 与 map（§9.7），因此不会出现在产物中。
+
+### 10.3 与 `TypeDescriptor` 的一致性规则
+
+1. **同源**：JSON 与 schema 表都从 `TypeModel` 渲染。`type_registry.cc::json_kind()` 与
+   `idl_codegen.cc::field_kind_token()` 是同一张 `FieldKind` 表的两种拼写（小写 / `kXxx`）；
+   新增一个 `FieldKind` 必须同时改 `docs/08-type-model.md` §2、`docs/09-type-registry.md` §3
+   与这两处映射。
+2. **逐槽位对齐**：
+
+   | JSON | `TypeDescriptor` / `FieldDescriptor` |
+   |---|---|
+   | `type_name` | `TypeDescriptor::full_name` |
+   | `extensibility` | `TypeDescriptor::extensibility` |
+   | `fields[].name` / `.id` / `.kind` / `.bound` | 同名字段（`bound` 只在容器上有 JSON 键） |
+   | `fields[].optional` | `is_optional`（`false` 时不写键） |
+   | `fields[].element_kind` | `element_kind`（非容器的 `kBool` 占位不写键） |
+   | `fields[].type` | `element->full_name`（`element == nullptr` 时无键） |
+   | `underlying` / `literals` | `is_enum` / `literal_names` + `literal_values` |
+
+3. **守卫**：`astra_idl.type_registry` 既按契约逐键断言（§10.6），也把 JSON 与**编进测试目标的**
+   `TypeDescriptor` 逐成员比对（`MatchesTheCompiledSchemaTable`）。因此"只改了一处"的漂移会红：
+   改 `field_kind_token()` 而不改 `json_kind()`、加字段却漏了 JSON、或改 `element_kind` 的语义。
+4. **不做第二真源**：不为 JSON 再解析一次 `.idl`、不缓存另一份模型、不让 CMake 侧参与渲染；
+   注册表只会随着 `.idl` 与生成器一起变。
+
+### 10.4 版本纪律
+
+- `schema_version` 当前为 **1**（`astra/idl/detail/type_registry.hpp` 的
+  `kTypeRegistrySchemaVersion`）。
+- **只允许追加**：新键、新枚举值必须对旧读端可忽略（缺省语义由 `docs/09-type-registry.md` 规定）。
+- **破坏性改动**（改名、改语义、改布局）必须升版本**并保留旧读端**：同一工具链要能读上一版注册表，
+  且找不到/读不懂类型时的行为只能是"该类型的消息包未安装或版本不匹配，或用 `--raw` 看字节"，
+  **不得**静默打印原始字节（`docs/09-type-registry.md` §4.2、§5）。
+- `kind` / `extensibility` 的字符串、`types/<stem>/<mangled>.json` 的命名与 `index.json` 的
+  布局都属于冻结内容：改它们等于改版本。
+
+### 10.5 CMake 与安装
+
+`astra_generate_idl_types()` 在同一条自定义命令里产出注册表（与 `<stem>_types.cc` 同一次运行），
+并把 `<gen_dir>/types` 装进：
+
+    <prefix>/share/astra/types/          (COMPONENT astra_idl)
+
+读侧只需要这一个前缀路径，不需要 CMake 变量：`<prefix>/share/astra/types/index.json`，然后按索引
+取 `<prefix>/share/astra/types/<stem>/<mangled>.json`。
+
+**限制：一个安装前缀只有一份 `index.json`。** 每次 `astra_generate_idl_types()` 都会写索引，
+安装期多条规则写同一个目标路径时只有一份能落地；最终是哪一份取决于安装顺序与文件时间戳
+（CMake 的 `Up-to-date` 判定会让"后写覆盖先前"不成立，实测是先生效的那份留下）。类型文件本身
+内容相同、不会冲突，但索引可能漏掉另一批类型。因此：
+
+- 一个前缀应只由**一个**目标拥有注册表（随包的消息定义，例如 `examples/CMakeLists.txt` 的
+  `astra_example_idl_msgs`）；测试目标生成注册表只为测试自己用。
+- 多个消息包要共存时，必须先合并成一次调用（或由打包方合并索引），否则索引会漏掉另一批类型——
+  产物在磁盘上、但消费方查不到。
+
+### 10.6 测试
+
+| CTest | 内容 |
+|---|---|
+| `astra_idl.type_registry` | 用 `examples/idl/status.idl` 生成后：`types/index.json` 的 `schema_version = 1`、9 个类型、路径为 `status/<mangled>.json` 且文件都在；`DeviceInfo` 的 8 个成员与契约一致（`core_usage_percent` = `sequence` + `element_kind = float32` + `bound = -1`）；`StatusSnapshot.device` = `struct` + `type = aos::status::msg::DeviceInfo`，`DiskInfoList.disks` 同理；`annotated.idl` 的 `demo::Color` 带 `underlying = int32` 与 `RED`/`GREEN`/`BLUE`；`MatchesTheCompiledSchemaTable` 把 JSON 与编进目标的 `TypeDescriptor` 逐成员比对（§10.3 第 3 条） |
+
+`astra_idl.idl_golden` / `astra_idl.idl_frontend` 的输出计数与文件集合也随注册表一起更新：
+一次运行写出的文件是"每类型头 + 每输入 `_types.cc` + 每输入 `_type_support.cc` + 每类型 JSON + `index.json`"。
+
+### 10.7 schema hash：一份模型、三个投影同一个数（S6a）
+
+`TypeDescriptor::schema_hash`（§9.5 追加的尾部成员）不是第四个模型，而是**同一个 digest 的第三次投影**：
+
+| 投影 | 位置 | 谁写 |
+|---|---|---|
+| C++ | 生成表 `TypeDescriptor::schema_hash` | 生成器（`idl_codegen.cc`） |
+| Python | `__astra_schema_hash__` 类属性 | 生成器（`python_codegen.cc`） |
+| JSON | 没有这个键：由安装出的 `types/<stem>/<mangled>.json` **重算** | 任何消费方（sha256 + 截断） |
+
+三者的算法只有一处（`detail::type_schema_hash()`，`src/type_registry.cc`）：
+
+    hash = hex_lower(SHA-256(render_type_document(type, "")))[0:32]
+
+- 被哈希的是**注册表文档本身**，但 `idl_file` 字段留空：类型声明在哪个 `.idl` 里属于构建布局，
+  不能分叉 wire identity（两个项目各自 `#include` 同一份定义仍必须同数）。
+- 32 位小写十六进制是 `astra_rcl` 唯一的类型不匹配防线（`docs/02-wire-protocol.md` §5）：订阅端逐字节比对
+  `type_name + schema_hash`，不一致就丢样本（`astra_rcl/src/subscription.cc`）。
+- 因此**不要**按 C++ 表再算一个 digest：表是投影，文档才是源。设计上两者同源，但如果哪天有人按表算，
+  就会与 Python 侧分叉，跨语言链路立刻全丢字节。
+
+**守卫（三方同数的断言）**：`astra_idl.type_registry` 的
+`SchemaHashAgreesBetweenSchemaTableRegistryJsonAndPythonClass` 在一次运行里同时产出 JSON 与 Python 模块，
+然后断言三者相等：(a) 编进测试目标的 `DeviceInfo_descriptor.schema_hash`、(b) 从 JSON 抹掉 `idl_file` 值
+后重算的 digest、(c) Python 模块里 `class DeviceInfo` 的 `__astra_schema_hash__`。
+`astra_idl.idl_fields` 另按格式断言每个生成表都带 32 位小写十六进制值、且不同类型不同值。
+

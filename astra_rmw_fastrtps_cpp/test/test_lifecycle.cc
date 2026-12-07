@@ -116,9 +116,9 @@ namespace
         std::vector<std::string> messages;
     };
 
-    void RecordSink(void* user_data, int severity, const char* message)
+    void RecordSink(void* user_data, int level, const char* message)
     {
-        static_cast<void>(severity);
+        static_cast<void>(level);
         auto* recorder = static_cast<SinkRecorder*>(user_data);
         if (recorder != nullptr && message != nullptr)
         {
@@ -356,7 +356,10 @@ TEST(FastddsLifecycle, VersionMismatchIsDroppedAndCounted)
         ASSERT_LT(std::chrono::steady_clock::now(), deadline) << "the foreign version never arrived";
         std::this_thread::sleep_for(std::chrono::milliseconds(20));
     }
-    EXPECT_EQ(1U, internal->Drops().version_mismatch);
+    // At least one, not exactly one: the loop retries until a drop is observed, and a Take()
+    // drains the reader, so two writes may land in one drain and be counted twice. What is
+    // exact is the *report*: one warning per (topic, reason), whatever the sample count.
+    EXPECT_GE(internal->Drops().version_mismatch, 1U);
     EXPECT_EQ(1U, recorder.messages.size());
     EXPECT_NE(std::string::npos, recorder.messages.front().find("version"));
 

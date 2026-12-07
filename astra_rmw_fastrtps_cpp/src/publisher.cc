@@ -35,6 +35,7 @@
 #include "astra/rmw/types.hpp"
 #include "astra/rmw_fastrtps/detail/dds_error.hpp"
 #include "astra/rmw_fastrtps/detail/participant_state.hpp"
+#include "astra/rmw_fastrtps/detail/schema_topic_data_type.hpp"
 #include "astra/rmw_fastrtps/detail/wire_message.hpp"
 
 namespace astra
@@ -65,10 +66,18 @@ namespace astra
 
             } // namespace
 
-            FastddsPublisher::FastddsPublisher(std::shared_ptr<ParticipantState> state, std::string topic, Qos qos,
-                                               eprosima::fastdds::dds::DataWriter* writer) :
-                state_(std::move(state)), topic_(std::move(topic)), qos_(qos), writer_(writer)
+            FastddsPublisher::FastddsPublisher(std::shared_ptr<ParticipantState> state, std::string topic,
+                                               std::string type_name, bool typed, Qos qos,
+                                               eprosima::fastdds::dds::DataWriter* writer, GraphEndpoint endpoint) :
+                state_(std::move(state)), topic_(std::move(topic)), type_name_(std::move(type_name)), typed_(typed),
+                qos_(qos), writer_(writer), endpoint_(std::move(endpoint)), guid_(endpoint_.guid)
             {
+                // The discovery view is what GetTopicNamesAndTypes()/CountEndpoints() answer
+                // from, and a participant is never told about its own endpoints (graph_cache.hpp).
+                if (state_->graph != nullptr)
+                {
+                    state_->graph->AddLocalEndpoint(std::move(endpoint_));
+                }
             }
 
             FastddsPublisher::~FastddsPublisher()
@@ -79,18 +88,36 @@ namespace astra
                     static_cast<void>(state_->publisher->delete_datawriter(writer_));
                 }
                 writer_ = nullptr;
+                if (state_->graph != nullptr)
+                {
+                    state_->graph->RemoveLocalEndpoint(guid_);
+                }
             }
 
             Result FastddsPublisher::Publish(const SerializedMessage& message)
             {
-                // The identity is written into the envelope, so an empty one would produce a
-                // sample no subscriber can accept (docs/02-wire-protocol.md §2). A non-empty
-                // identity that differs from the publisher's own is deliberately allowed: the
-                // mismatch defence belongs to the receiver (contract case d).
-                if (message.type_name.empty() || message.schema_hash.empty())
+                if (!typed_)
                 {
+                    // The identity is written into the envelope, so an empty one would produce a
+                    // sample no subscriber can accept (docs/02-wire-protocol.md §2). A non-empty
+                    // identity that differs from the publisher's own is deliberately allowed: the
+                    // mismatch defence belongs to the receiver (contract case d).
+                    if (message.type_name.empty() || message.schema_hash.empty())
+                    {
+                        return LocalFailure(ErrorCode::kInvalidArgument, "Publisher::Publish",
+                                            "type_name and schema_hash must not be empty");
+                    }
+                }
+                else if (message.type_name != type_name_)
+                {
+                    // A typed topic carries one DDS type and nothing else names it, so a sample of
+                    // another type cannot be expressed on the wire at all: the substitute identity
+                    // of the envelope does not exist here. The schema hash is not compared -- an
+                    // IDL type has none, type matching is DDS's job
+                    // (docs/design/astra_rmw_fastrtps_cpp.md "typed topic").
                     return LocalFailure(ErrorCode::kInvalidArgument, "Publisher::Publish",
-                                        "type_name and schema_hash must not be empty");
+                                        "the sample names type '" + message.type_name + "' where the topic carries '" +
+                                            type_name_ + "'");
                 }
 
                 std::lock_guard<std::mutex> lock(state_->mutex);
@@ -134,6 +161,23 @@ namespace astra
                     // Manual-by-topic means the writer is the only one asserting its liveliness;
                     // a publish is exactly the moment the lease must be refreshed.
                     static_cast<void>(writer_->assert_liveliness());
+                }
+
+                if (typed_)
+                {
+                    // Typed topic: the payload already is the XCDR1 encoding of the user type
+                    // (astra::typesupport::TypeSupport<T>::Serialize), so it is handed to the data
+                    // writer as the sample itself and never encoded a second time
+                    // (docs/design "typed topic"). Fast DDS serializes into its own payload before
+                    // write() returns, so the sample below is dead right after the call.
+                    TypedSample sample;
+                    sample.bytes = message.payload;
+                    if (!writer_->write(&sample))
+                    {
+                        return LocalFailure(ErrorCode::kBackendFailure, "write",
+                                            "the data writer rejected the sample");
+                    }
+                    return Result::Ok();
                 }
 
                 WireMessage wire;

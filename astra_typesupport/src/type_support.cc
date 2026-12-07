@@ -19,10 +19,10 @@
  *****************************************************************************/
 #include "astra/typesupport/type_support.hpp"
 
-#include <google/protobuf/message.h>
-
 #include <cstddef>
 #include <cstring>
+
+#include "astra/rcutils/error_handling.hpp"
 
 namespace astra
 {
@@ -48,20 +48,29 @@ namespace astra
             {
                 return;
             }
-            // create_message() stores the address of the Message base subobject, so the
-            // virtual destructor runs for the concrete message and the allocation made by
-            // new (std::nothrow) MessageT is released.
-            delete static_cast<::google::protobuf::Message*>(message);
+            if (destroy == nullptr)
+            {
+                // Nothing can release this pointer: an IDL sample has no common base class
+                // whose destructor a generic delete could dispatch through, so the
+                // TypeSupportHandle that produced it has to name the release function. Every
+                // in-tree implementation does, which makes this a contract violation and
+                // not a runtime condition (see type_support.hpp).
+                ASTRA_RCUTILS_SET_ERROR(
+                    "astra_typesupport: MessageDeleter::destroy is null: the TypeSupportHandle that created "
+                    "this message did not say how to release it");
+                return;
+            }
+            destroy(message);
         }
 
-        TypeSupport::~TypeSupport() = default;
+        TypeSupportHandle::~TypeSupportHandle() = default;
 
-        bool TypeSupport::deserialize(const std::vector<std::uint8_t>& buffer, void* message) const
+        bool TypeSupportHandle::deserialize(const std::vector<std::uint8_t>& buffer, void* message) const
         {
             return deserialize(buffer.data(), buffer.size(), message);
         }
 
-        bool TypeSupport::matches(const char* type_name, const char* schema_hash) const
+        bool TypeSupportHandle::matches(const char* type_name, const char* schema_hash) const
         {
             // The parameter names shadow the accessors, hence the explicit this->.
             if (type_name != nullptr && type_name[0] != '\0')

@@ -19,8 +19,12 @@
  *****************************************************************************/
 #include <gtest/gtest.h>
 
+#include <chrono>
+#include <cstddef>
+#include <functional>
 #include <memory>
 #include <string>
+#include <thread>
 #include <vector>
 
 #include "astra/rmw/backend.hpp"
@@ -35,8 +39,10 @@ namespace
 {
 
     using astra::rmw::BackendOptions;
+    using astra::rmw::EndpointCounts;
     using astra::rmw::ErrorCode;
     using astra::rmw::Participant;
+    using astra::rmw::ParticipantInfo;
     using astra::rmw::Publisher;
     using astra::rmw::Qos;
     using astra::rmw::Subscription;
@@ -50,6 +56,8 @@ namespace
     constexpr char kCommandType[] = "astra.test.cyclonedds.v1.VehicleCommand";
     constexpr char kStateHash[] = "0123456789abcdef0123456789abcdef";
     constexpr char kCommandHash[] = "fedcba9876543210fedcba9876543210";
+    constexpr std::chrono::milliseconds kGraphBudget(2000);
+    constexpr std::chrono::milliseconds kPollSlice(20);
 
     const TopicNameAndType* Find(const std::vector<TopicNameAndType>& topics, const std::string& name)
     {
@@ -63,12 +71,33 @@ namespace
         return nullptr;
     }
 
+    bool Poll(const std::function<bool()>& predicate, std::chrono::milliseconds budget)
+    {
+        const auto deadline = std::chrono::steady_clock::now() + budget;
+        for (;;)
+        {
+            if (predicate())
+            {
+                return true;
+            }
+            if (std::chrono::steady_clock::now() >= deadline)
+            {
+                return false;
+            }
+            std::this_thread::sleep_for(kPollSlice);
+        }
+    }
+
 } // namespace
 
-// The documented boundary of this backend (docs/design/astra_rmw_cyclonedds_cpp.md
-// §1.4): the discovery view is the participant's own registration table, not a DDS
-// graph query, because Cyclone DDS 11.0.1 exposes no way to enumerate the graph.
-TEST(DiscoverySemantics, ReportsOnlyTopicsThisParticipantCreated)
+// Graph query semantics (docs/design/astra_rmw_cyclonedds_cpp.md §1.4 and §4.3 (e)).
+//
+// History, so the flip is not mistaken for a regression: this case used to be named
+// ReportsOnlyTopicsThisParticipantCreated and asserted the opposite — that a second participant of
+// the same backend sees an **empty** list, because the view was the participant's own registration
+// table. That limitation (D11) is gone: GetTopicNamesAndTypes() reads the DDS builtin topics, so
+// the view is the graph of the domain. The assertion is inverted below.
+TEST(DiscoverySemantics, ReportsTheGraphOfTheDomainAcrossParticipants)
 {
     CycloneBackend backend;
     BackendOptions options;
@@ -87,10 +116,19 @@ TEST(DiscoverySemantics, ReportsOnlyTopicsThisParticipantCreated)
     ASSERT_TRUE(first->CreatePublisher(kStateTopic, kStateType, kStateHash, Qos{}, &publisher));
     ASSERT_TRUE(first->CreateSubscription(kCommandTopic, kCommandType, kCommandHash, Qos{}, 4, &subscription));
 
+    // The participant that created the topics sees them, with the business identity its endpoints
+    // published (the DDS type of every endpoint is the envelope type, so the identity has to come
+    // from the endpoint USER_DATA rather than from the DDS type name).
     std::vector<TopicNameAndType> topics;
     topics.push_back(TopicNameAndType{"stale", "stale", "stale"});
-    ASSERT_TRUE(first->GetTopicNamesAndTypes(&topics));
-    ASSERT_EQ(std::size_t{2}, topics.size()) << "the output must be cleared before it is filled";
+    ASSERT_TRUE(Poll(
+        [&first, &topics]()
+        {
+            return first->GetTopicNamesAndTypes(&topics) && Find(topics, kStateTopic) != nullptr &&
+                   Find(topics, kCommandTopic) != nullptr;
+        },
+        kGraphBudget))
+        << "the graph does not report the topics of this participant";
 
     const TopicNameAndType* state = Find(topics, kStateTopic);
     ASSERT_NE(nullptr, state) << "the topic of this participant is missing from the view";
@@ -102,13 +140,38 @@ TEST(DiscoverySemantics, ReportsOnlyTopicsThisParticipantCreated)
     EXPECT_EQ(std::string(kCommandType), command->type_name);
     EXPECT_EQ(std::string(kCommandHash), command->schema_hash);
 
-    // A second participant of the same backend does not inherit the first one's
-    // registrations: the view is per participant, and no DDS query can widen it.
+    // A second participant of the same domain sees the same topics — this is the assertion that
+    // used to be inverted. It only has a participant, no entity of its own.
     std::vector<TopicNameAndType> other;
-    ASSERT_TRUE(second->GetTopicNamesAndTypes(&other));
-    EXPECT_TRUE(other.empty()) << "the per-participant registry must not leak across participants";
+    ASSERT_TRUE(Poll(
+        [&second, &other]()
+        {
+            return second->GetTopicNamesAndTypes(&other) && Find(other, kStateTopic) != nullptr &&
+                   Find(other, kCommandTopic) != nullptr;
+        },
+        kGraphBudget))
+        << "the graph of a second participant does not report the topics of the first";
+    const TopicNameAndType* observed = Find(other, kStateTopic);
+    ASSERT_NE(nullptr, observed);
+    EXPECT_EQ(std::string(kStateType), observed->type_name)
+        << "the business type has to cross the participant boundary, not only the topic name";
+    EXPECT_EQ(std::string(kStateHash), observed->schema_hash);
+
+    // Endpoint counts and the participant view are part of the same graph.
+    EndpointCounts counts;
+    ASSERT_TRUE(second->CountEndpoints(kStateTopic, &counts));
+    EXPECT_EQ(std::size_t{1}, counts.publishers);
+    EXPECT_EQ(std::size_t{0}, counts.subscribers);
+    ASSERT_TRUE(second->CountEndpoints(kCommandTopic, &counts));
+    EXPECT_EQ(std::size_t{0}, counts.publishers);
+    EXPECT_EQ(std::size_t{1}, counts.subscribers);
+
+    std::vector<ParticipantInfo> participants;
+    ASSERT_TRUE(second->GetParticipants(&participants));
+    EXPECT_GE(participants.size(), std::size_t{2}) << "both participants of this process have to be visible";
 
     EXPECT_EQ(ErrorCode::kInvalidArgument, first->GetTopicNamesAndTypes(nullptr).code);
+    EXPECT_EQ(ErrorCode::kInvalidArgument, second->CountEndpoints("", &counts).code);
 
     // Reverse order of creation, and the backend goes last: Shutdown() after every
     // participant is gone must still be Ok (docs/design/astra_rmw.md §5.2 case 5).
@@ -117,5 +180,51 @@ TEST(DiscoverySemantics, ReportsOnlyTopicsThisParticipantCreated)
     first.reset();
     second.reset();
     EXPECT_TRUE(backend.Shutdown());
+    EXPECT_TRUE(backend.Shutdown());
+}
+
+// One topic, two topics… and none again: the graph follows the endpoints, so a destroyed
+// participant leaves no trace (the removal path the contract suite asserts for every backend).
+TEST(DiscoverySemantics, ForgetsTopicsOfADestroyedParticipant)
+{
+    CycloneBackend backend;
+    BackendOptions options;
+    options.domain = kTestDomain;
+    ASSERT_TRUE(backend.Init(options));
+
+    std::unique_ptr<Participant> owner;
+    std::unique_ptr<Participant> observer;
+    ASSERT_TRUE(backend.CreateParticipant(&owner));
+    ASSERT_TRUE(backend.CreateParticipant(&observer));
+    ASSERT_NE(nullptr, owner.get());
+    ASSERT_NE(nullptr, observer.get());
+
+    std::unique_ptr<Publisher> publisher;
+    ASSERT_TRUE(owner->CreatePublisher(kStateTopic, kStateType, kStateHash, Qos{}, &publisher));
+
+    EndpointCounts counts;
+    ASSERT_TRUE(Poll(
+        [&observer, &counts]()
+        {
+            return observer->CountEndpoints(kStateTopic, &counts) && counts.publishers == 1;
+        },
+        kGraphBudget))
+        << "the graph never showed the writer of the other participant";
+
+    publisher.reset();
+    owner.reset();
+
+    ASSERT_TRUE(Poll(
+        [&observer]()
+        {
+            EndpointCounts after;
+            std::vector<TopicNameAndType> topics;
+            return observer->CountEndpoints(kStateTopic, &after) && after.publishers == 0 &&
+                   observer->GetTopicNamesAndTypes(&topics) && Find(topics, kStateTopic) == nullptr;
+        },
+        kGraphBudget))
+        << "the graph still reports the topic of a destroyed participant after 2 s";
+
+    observer.reset();
     EXPECT_TRUE(backend.Shutdown());
 }

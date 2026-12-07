@@ -30,6 +30,7 @@
 #include "astra/rmw/qos.hpp"
 #include "astra/rmw/types.hpp"
 #include "astra/rmw_cyclonedds/detail/participant_state.hpp"
+#include "astra/rmw_cyclonedds/detail/typed_codec.hpp"
 
 namespace astra
 {
@@ -38,12 +39,17 @@ namespace astra
         namespace cyclonedds
         {
 
-            /// Cyclone DDS data writer on one topic, carrying the envelope type.
+            /// Cyclone DDS data writer on one topic.
+            ///
+            /// Two wire paths, chosen once at creation by the type of the topic
+            /// (docs/design/astra_rmw_cyclonedds_cpp.md "typed topic"): with a @c codec the
+            /// writer carries a real DDS type and Publish() converts the XCDR1 bytes of the
+            /// user type into that type's C sample; without one it writes the envelope.
             class CyclonePublisher final : public Publisher
             {
             public:
-                CyclonePublisher(std::shared_ptr<ParticipantState> state, std::string topic, Qos qos,
-                                 dds_entity_t writer);
+                CyclonePublisher(std::shared_ptr<ParticipantState> state, std::string topic, std::string type_name,
+                                 Qos qos, dds_entity_t writer, std::unique_ptr<TypedCodec> codec);
                 ~CyclonePublisher() override;
 
                 CyclonePublisher(const CyclonePublisher&) = delete;
@@ -57,8 +63,11 @@ namespace astra
             private:
                 std::shared_ptr<ParticipantState> state_;
                 std::string topic_;
+                std::string type_name_;
                 Qos qos_;
                 dds_entity_t writer_{DDS_ENTITY_NIL};
+                /// Non-null on a typed topic; the envelope path has no DDS type.
+                std::unique_ptr<TypedCodec> codec_;
             };
 
         } // namespace cyclonedds

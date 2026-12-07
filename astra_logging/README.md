@@ -18,7 +18,8 @@
 - 日志后端适配。
 
 ## 3. 支持
-日志宏
+
+日志宏（**唯一**的用户日志接口；仓库里没有 printf 风格的第二套宏）
 
 | 日志宏   | 等级    | 示例               |
 |-------|-------|------------------|
@@ -29,6 +30,26 @@
 | ALOGE | error | ALOGE <<"error"; |
 | ALOGT | trace | ALOGT <<"trace"; |
 
+宏集合就这六个，没有别的拼法（也没有 printf 风格的第二套）：具名 logger 是**程序化**接口
+（`get_logger(name)` / `LogStream`），不是宏；它管过滤与 API，不进日志行。
+
+### 3.2. 日志条目
+
+| Component     | Optional | Default  |
+|---------------|----------|----------|
+| Timestamp     | NO       | ENABLED  |
+| ProgressName  | YES      | ENABLED  |
+| Level         | NO       | ENABLED  |
+| Message       | NO       | ENABLED  |
+| File Context  | YES      | DISABLED |
+| Function Name | YES      | DISABLED |
+
+**The log timestamp follows the ISO 8601 standard for local timestamps, i.e. YYYY-MM-DD hh:mm:ss.sss. This component cannot be further configured or disabled.**
+
+默认行因此是 `2026-12-07 12:34:56.789 [INFO] [astra_example_publisher] message`：
+三个**必有**组件（Timestamp / Level / Message）永远出现；ProgressName（进程名）默认打开，
+`set_progress_name_enabled(false)` 关掉；File Context 与 Function Name 由两个开关控制，默认关闭；
+logger 名不是组件，默认**不出现**在行里（它是程序化的过滤/API 句柄）。
 
 **注意：日志接口与具体日志实现分离。**
 
@@ -46,14 +67,14 @@ target_link_libraries(my_node PRIVATE astra::logging)
 ### 4.2 最小用法
 
 ```cpp
-#include <astra/logging/alog.hpp>     // ASTRA_* 宏
+#include <astra/logging/alog.hpp>     // ALOG* 宏
 #include <astra/logging/logging.hpp>  // initialize / set_default_level / sink 管理
 
 int main() {
-  astra::logging::initialize();                 // 可省略：未初始化也能用（默认 console + Info）
-  astra::logging::set_default_level(astra::logging::Severity::Debug);
+  astra::logging::initialize();                 // 可省略：未初始化也能用（默认 console + Trace）
+  astra::logging::set_default_level(astra::logging::Kind::Info);   // 想安静一点时显式改
 
-  ALOGI << "DDS " << ddd;                        // 默认 logger 名 "astra"
+  ALOGI << "DDS " << ddd;                        // 写默认 logger "astra"；行里显示进程名
   ALOGW << "queue depth " << depth << " exceeded";
   ALOGE << "create writer failed: " << reason;
 
@@ -67,73 +88,93 @@ int main() {
 
 | 级别     | 宏       | 说明              |
 |--------|---------|-----------------|
-| Trace   | `ALOGT` | 最详细             |
+| Trace   | `ALOGT` | 最详细（**默认级别 = 0**） |
 | Debug   | `ALOGD` | 调试              |
-| Info   | `ALOGI` | 正常运行信息（**默认级别**） |
-| Warn   | `ALOGW` | 可恢复异常           |
+| Info    | `ALOGI` | 正常运行信息          |
+| Warn    | `ALOGW` | 可恢复异常           |
 | Error   | `ALOGE` | 失败              |
 | Fatal   | `ALOGF` | 致命              |
 
-- 默认级别 `Info`；`set_default_level()` 改全局默认。
-- 每个 logger 可单独覆盖：`astra::logging::get_logger("dds").set_level(Severity::Trace)`。
+- 默认级别 `Kind::Trace`（0）：未显式设置时 `ALOGT` 也有输出，开箱不隐藏任何记录。
+  默认值由 `initialize()` 决定；应用调用过 `set_default_level()` 之后 `initialize()` 不再覆盖它。
+- 每个 logger 可单独覆盖：`astra::logging::get_logger("dds").set_level(astra::logging::Kind::Trace)`。
 - **过滤发生在格式化之前**：级别不够时连 `operator<<` 都不会被调用，参数不会进缓冲区
   （有单测用计数类型断言"被过滤的语句一次 insertion 都没有"）。
 
-### 4.4 命名 logger
+### 4.4 命名 logger（程序化）
 
 ```cpp
+// 名字 + 级别是程序化接口：用来过滤、给某个后端/节点单独调级别，或做 API 句柄。
 astra::logging::Logger& dds = astra::logging::get_logger("dds");
-dds.set_level(astra::logging::Severity::Trace);
-ALOG_NAMED("dds", astra::logging::Severity::Debug) << "discovery took " << ms << " ms";
+dds.set_level(astra::logging::Kind::Trace);
+
+// 要按名字取记录（而不是走六个宏写死的默认 logger）就直接构造 LogStream，
+// astra_rcl 的 LogSink 桥就是这么做的：每个 DDS 后端一个 logger，可单独静音。
+astra::logging::LogStream(astra::logging::Kind::Debug, __FILE__, __LINE__,
+                          __builtin_FUNCTION(), "dds") << "discovery took " << ms << " ms";
 ```
 
 同名多次调用返回**同一实例**（注册表加锁，logger 永不销毁，引用稳定）。
 
-### 4.5 输出行格式（默认不带文件/行号）
+### 4.5 输出行格式（默认带时间、级别、进程名、消息）
 
 ```text
-[2026-12-04 21:06:04.142088982] [INFO] [publisher_node]: Hello
- └ 本地时间(纳秒)              └ 级别  └ logger      └ 消息
+2026-12-07 12:34:56.789 [INFO] [astra_example_publisher] Hello
+└ 本地时间(毫秒)          └ 级别   └ 进程名              └ 消息
 ```
 
-默认 pattern 是 `"[{time}] [{severity}] [{logger}]: {message}"`。
-**文件/行号与 pid/tid 不再默认输出** —— 需要它们时自己配一行 pattern 即可。
+默认 pattern 是 `"{time} [{level}] [{progress_name}] {message}"`。时间戳**不可关闭**
+（ISO 8601 本地时间，毫秒精度）；ProgressName 默认打开，可关；File Context 与 Function Name 是两个
+独立开关，默认关闭：
 
-`ConsoleSink` 默认写 **stderr**，仅在 stderr 是 TTY 时给级别上色（重定向到文件自动无色）。
+```cpp
+#include <astra/logging/format.hpp>
+
+astra::logging::set_file_context_enabled(true);     // → "... Hello [node.cc:58]"
+astra::logging::set_function_name_enabled(true);    // → "... Hello [node.cc:58] [Publish]"
+astra::logging::set_progress_name_enabled(false);   // → "2026-12-07 12:34:56.789 [INFO] Hello"
+```
+
+进程名在 `initialize()` 时算一次并缓存（优先 `argv[0]` 的 basename，其次 `/proc/self/exe`，
+兜底 `"astra"`），所以同一进程的每一行都一致，且没有逐行开销。
+
+`ConsoleSink` 默认写 **stderr**，仅在 stderr 是 TTY 时给 Level 上色（重定向到文件自动无色）。
 
 ### 4.5.1 自定义格式
 
 ```cpp
 #include <astra/logging/format.hpp>
 
-// 想要"文件:行号"就自己拼
-astra::logging::set_format_pattern("[{time}] [{severity}] {file}:{line} [{logger}]: {message}");
-// → [2026-12-04 21:06:04.142088982] [INFO] publisher.cc:58 [publisher_node]: Hello
+// 想换掉进程名那一段（例如换成固定标签）就自己写 pattern
+astra::logging::set_format_pattern("{time} [{level}] [vehicle] {message}");
+// → 2026-12-07 12:34:56.789 [INFO] [vehicle] Hello
 
-// 只要最简形式
-astra::logging::set_format_pattern("[{severity}] {message}");
+// 想完全手排 file:line 也行（开关就不会再追加一次）
+astra::logging::set_format_pattern("{time} [{level}] {file}:{line} {message}");
 // 空串恢复默认
 astra::logging::set_format_pattern("");
 
 // 完全接管渲染（例如输出 JSON，或做脱敏）
 astra::logging::set_formatter([](const astra::logging::LogRecord& record, bool) {
-    return "{\"level\":\"" + std::string(astra::logging::to_string(record.severity)) +
+    return "{\"level\":\"" + std::string(astra::logging::to_string(record.kind)) +
            "\",\"logger\":\"" + record.logger_name + "\",\"msg\":\"" + record.message + "\"}";
 });
 astra::logging::set_formatter({});   // 恢复用 pattern
 ```
 
-支持的占位符：`{time}` `{severity}` `{logger}` `{file}` `{line}` `{tid}` `{pid}` `{message}`；
-`{` 与 `}` 用 `{{` / `}}` 转义。
+支持的占位符：`{time}` `{level}` `{progress_name}` `{message}` `{file}` `{line}`
+`{function}`；`{` 与 `}` 用 `{{` / `}}` 转义。
 
 | 行为 | 说明 |
 |---|---|
-| 未知占位符 `{nope}` | 抛 `std::invalid_argument`，消息里点名是哪一个，**并且不改变**当前格式（不会静默退化成默认） |
+| pattern 缺 `{time}` | 抛 `std::invalid_argument`，消息里说明"时间戳不可关闭"，**并且不改变**当前格式 |
+| 未知占位符 `{nope}` | 同上，抛异常并点名是哪一个（不会静默退化成默认） |
 | 未闭合 `{time` | 同上，抛异常并给出偏移量 |
-| 空 pattern | 恢复默认 |
+| 空 pattern | 恢复默认（默认 pattern 含 `{time}`，时间戳仍在） |
 | `set_formatter` 传空 | 回到当前 pattern |
+| `set_formatter` 自定义函数 | 接管整行，但时间戳仍强制：返回的行不以本记录时间戳开头时，`"<时间戳> "` 补在最前 |
 | 线程安全 | 到处都在打日志时改格式是安全的；渲染线程只在切换瞬间短暂持锁 |
-| 颜色 | 只作用于 `{severity}` 字段；其他字段永不上色 |
+| 颜色 | 只作用于 `{level}` 字段；其他字段永不上色 |
 
 ### 4.6 文件输出与滚动
 
@@ -177,7 +218,9 @@ auto stats = astra::logging::statistics();   // {written, dropped}
 
 | 现象          | 原因                                                                              |
 |-------------|---------------------------------------------------------------------------------|
-| 看不到日志       | 默认级别是 `Info`，`ALOGD`/`ALOGT` 被过滤；或 `ConsoleSink` 写的是 stderr（`2>/dev/null` 会吞掉） |
+| 默认输出太多    | 默认级别是 `Kind::Trace`（0），什么都不隐藏；用 `set_default_level(Kind::Info)` 收紧        |
+| 看不到日志       | 某个 logger 自己的 `set_level` 高于记录级别；或 `ConsoleSink` 写的是 stderr（`2>/dev/null` 会吞掉） |
+| 行里没有 logger 名 | 设计如此：logger 名不是组件（组件表里只有进程名），只作程序化过滤/API 句柄                          |
 | 重定向到文件后没有颜色 | 设计如此：非 TTY 不上色                                                                  |
 | 多线程日志顺序乱    | 同一线程内保序；跨线程顺序不保证（异步模式下更明显）                                                      |
 | 程序退出时崩溃     | 不应发生：state/registry 永不销毁，`shutdown()` 之后记录被丢弃                                   |

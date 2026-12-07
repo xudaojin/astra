@@ -23,8 +23,8 @@
 #include <atomic>
 #include <string>
 
+#include "astra/logging/kind.hpp"
 #include "astra/logging/log_record.hpp"
-#include "astra/logging/severity.hpp"
 
 namespace astra::logging
 {
@@ -51,17 +51,17 @@ namespace astra::logging
         /// The logger name, valid for the lifetime of the process. Never null.
         const char* name() const;
 
-        /// Override the effective level of this logger only. @p severity is clamped
+        /// Override the effective level of this logger only. @p kind is clamped
         /// into [kTrace, kFatal].
-        void set_level(Severity severity);
+        void set_level(Kind kind);
 
         /// The effective level: the override when one was set, otherwise the current
         /// default level.
-        Severity level() const;
+        Kind level() const;
 
-        /// True when a record of @p severity passes the filter, i.e. when its numeric
+        /// True when a record of @p kind passes the filter, i.e. when its numeric
         /// value is >= level().
-        bool should_log(Severity severity) const;
+        bool should_log(Kind kind) const;
 
         /// Apply the filter above and hand the record to the configured sinks.
         /// A filtered record is discarded silently (nothing is counted). Never

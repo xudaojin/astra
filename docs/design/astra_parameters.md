@@ -20,7 +20,7 @@
    批量**全有或全无**，拒绝时值一个也不变。
 3. **变更回调**：`OnSetCallback` 在应用前看到本批**将要改变**的值；任一回调否决整批不生效；
    回调抛异常等价于否决。
-4. **参数事件**：自建 `.proto`（包 `astra.parameters.v1`，新声明 / 已变更 / 已删除三组），
+4. **参数事件**：自建 `.idl`（模块 `astra.parameters.v1`，新声明 / 已变更 / 已删除三组），
    用真实的 `astra::rclcpp::Publisher` 发布到 `/parameter_events`；**默认关闭**，关闭时不创建 publisher。
 5. **配置文件**：严格 YAML 子集（顶层 key: value + 标量 + 注释 + 空行），
    只更新已声明参数，未声明名字汇总报错，所有不支持的构造都带行号报错、绝不静默忽略。
@@ -306,34 +306,30 @@ class ParameterServer {
 
 **load_from_file**：见 §3.8。
 
-### 3.5 参数事件消息（proto）
+### 3.5 参数事件消息（IDL）
 
-文件：`astra_parameters/proto/parameter_events.proto`，包 `astra.parameters.v1`。
-用 `astra_generate_messages` 生成 C++ 类与 Astra 类型元数据（`parameter_events.pb.*` / `.astra.*`）。
+文件：`astra_parameters/idl/parameter_events.idl`，模块 `astra.parameters.v1`
+（全限定名 `astra::parameters::v1::ParameterEvent`，DDS type_name `astra::parameters::v1::ParameterEvent`）。
+用 `astra_generate_idl_types(... TYPE_SUPPORT_BRIDGE)` 生成 C++ 结构体、schema 表、类型注册表与
+`parameter_events_type_support.cc`（唯一实例化 XCDR1 码器的 TU，docs/design/astra_typesupport.md §9.10）。
 
-```proto
-enum ParameterType {
-  PARAMETER_TYPE_UNSPECIFIED = 0;
-  PARAMETER_TYPE_BOOL = 1;  PARAMETER_TYPE_INT64 = 2;
-  PARAMETER_TYPE_DOUBLE = 3; PARAMETER_TYPE_STRING = 4;
-  PARAMETER_TYPE_BOOL_ARRAY = 5; PARAMETER_TYPE_INT64_ARRAY = 6;
-  PARAMETER_TYPE_DOUBLE_ARRAY = 7; PARAMETER_TYPE_STRING_ARRAY = 8;
-}
-message ParameterValue {
-  ParameterType type = 1;
-  repeated bool bool_values = 2;
-  repeated int64 int64_values = 3;
-  repeated double double_values = 4;
-  repeated string string_values = 5;
-}
-message NewParameter     { string name = 1; ParameterValue value = 2; }
-message ChangedParameter { string name = 1; ParameterValue value = 2; }
-message DeletedParameter { string name = 1; }
-message ParameterEvent {
-  repeated NewParameter new_parameters = 1;
-  repeated ChangedParameter changed_parameters = 2;
-  repeated DeletedParameter deleted_parameters = 3;
-}
+```idl
+@appendable
+struct ParameterValue {
+  ParameterType type;
+  sequence<boolean> bool_values;
+  sequence<long long> int64_values;
+  sequence<double> double_values;
+  sequence<string> string_values;
+};
+@appendable struct NewParameter     { string name; ParameterValue value; };
+@appendable struct ChangedParameter { string name; ParameterValue value; };
+@appendable struct DeletedParameter { string name; };
+@appendable struct ParameterEvent {
+  sequence<NewParameter> new_parameters;
+  sequence<ChangedParameter> changed_parameters;
+  sequence<DeletedParameter> deleted_parameters;
+};
 ```
 
 不变量：
@@ -343,6 +339,35 @@ message ParameterEvent {
 - 标量与数组共用一个 `ParameterValue`：标量是**单元素** repeated 字段，`type` 同时说明
   载荷字段与是否数组；因此不存在"空 oneof"或类型与字段不一致的合法状态。
 - 事件是**变化通知**：值没变不发；事件关闭不发；发布失败不回滚（§5.3）。
+
+#### 3.5.1 从 protobuf 迁到 IDL（S6）
+
+迁移只换 **schema 的来源与线格式**（.idl + XCDR1，而不是 .proto + protobuf），语义一个没动：
+
+| 项目 | 迁移前 | 迁移后 |
+| --- | --- | --- |
+| 定义文件 | `proto/parameter_events.proto` | `idl/parameter_events.idl` |
+| 生成方式 | `astra_generate_messages`（protoc + `.astra.*` 元数据 + 静态注册） | `astra_generate_idl_types(... TYPE_SUPPORT_BRIDGE)`（结构体 + schema 表 + ops 表） |
+| 类型标识 | `astra.parameters.v1.ParameterEvent`（点号） | `astra::parameters::v1::ParameterEvent`（IDL 全限定名，即 DDS type_name） |
+| topic / QoS | `/parameter_events`，`QoS(100)` | 不变 |
+| 分组语义 | new / changed / deleted 三组，一条事件一次成功操作 | 不变 |
+| 标量表示 | 单元素 repeated 字段 + `type` 标签 | 不变（`sequence` 单元素） |
+| 值的 C++ 表示 | `ParameterValue`（`std::variant`，从来不是 protobuf 动态值） | 不变，公共 API 形状不变 |
+| 枚举取值 | `astra::parameters::v1::PARAMETER_TYPE_BOOL`（非限定） | `...::ParameterType::PARAMETER_TYPE_BOOL`（IDL 生成的 scoped enum） |
+
+**`bool_values` 的码器缺陷已修复（S6-2）**：迁移当时的写法是 `sequence<octet>`（0 / 1），
+因为 astra_typesupport 的 IDL 码器（`idl_type_support.hpp`）无法解码 `std::vector<bool>`：
+`decode_sequence()` 用 `for (Element& element : value)` 逐元素写入，而 `std::vector<bool>` 的引用是代理类型，
+绑不到 `bool&`（实测编译错误）。这是**码器的缺陷，不是参数模块的私事**——任何 `sequence<boolean>` 字段都会撞上；
+S6-2 把编解码两侧都改成按下标读写（`value.resize(n); value[i] = element;`），并在
+`astra_typesupport/test/idl/type_support_probe.idl` 的 `Containers.bools` 上加了空/单元素/多元素的往返测试
+和与 Cyclone idlc 生成 C 代码的逐字节差分测试，于是这一行改回 `sequence<boolean>`，`MakeEventValue()`
+里的 0/1 映射（`WireBool()`）也随之删除。**线格式没变**：CDR 的 boolean 本来就是 1 个 octet（0 / 1），
+所以这次改动只改了生成头的成员类型（`std::vector<std::uint8_t>` → `std::vector<bool>`），字节完全一致。
+
+**为什么不需要新的参数值表示**：事件消息里的 `ParameterValue` 只是**线上一份投影**，
+模块自己的值类型是 §3.2 的 `std::variant`；两者之间的映射只有 `MakeEventValue()` 一个函数，
+所以这次迁移没有触碰 `ParameterValue` 的 API，也没有引入 `google::protobuf::Message` 动态值。
 
 ### 3.6 异常类型
 
@@ -451,8 +476,8 @@ message ParameterEvent {
 | `src/parameter_value.cc`                                 | variant 访问、错误消息、`to_string` 的 double/数组/引号渲染            |
 | `src/parameter_server.cc`                                | `ParameterServer::Impl`：存储、锁、校验、回调、proto 映射、事件发布、文件加载编排 |
 | `include/astra/parameters/detail/parameter_file.hpp/.cc` | YAML 子集解析器（私有头，不安装）与文件读取                                |
-| `proto/parameter_events.proto`                           | 事件消息定义（`astra.parameters.v1`）                           |
-| `test/proto/parameter_test.proto`                        | 测试专用消息（`astra.test.parameters.v1`，D9）                   |
+| `idl/parameter_events.idl`                              | 事件消息定义（`astra.parameters.v1`）                           |
+| `test/idl/parameter_test.idl`                           | 测试专用消息（`astra.test.parameters.v1`，D9）                     |
 
 ### 4.2 数据结构
 
@@ -875,7 +900,7 @@ astra_parameters/include/astra/parameters/parameter_errors.hpp
 astra_parameters/include/astra/parameters/parameter_value.hpp
 astra_parameters/include/astra/parameters/parameter_descriptor.hpp
 astra_parameters/include/astra/parameters/parameter_server.hpp
-astra_parameters/proto/parameter_events.proto
+astra_parameters/idl/parameter_events.idl
 astra_parameters/src/parameter_value.cc
 astra_parameters/src/parameter_server.cc
 astra_parameters/include/astra/parameters/detail/parameter_file.hpp
@@ -883,7 +908,7 @@ astra_parameters/src/parameter_file.cc
 astra_parameters/test/parameter_test_support.hpp
 astra_parameters/test/parameter_dds_support.hpp
 astra_parameters/test/test_parameter_*.cc            （7 个）
-astra_parameters/test/proto/parameter_test.proto
+astra_parameters/test/idl/parameter_test.idl
 docs/design/astra_parameters.md
 ```
 

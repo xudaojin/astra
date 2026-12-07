@@ -29,6 +29,7 @@
 #include "astra/rmw/log_sink.hpp"
 #include "astra/rmw/participant.hpp"
 #include "astra/rmw/types.hpp"
+#include "astra/rmw_fastrtps/detail/graph_cache.hpp"
 #include "astra/rmw_fastrtps/detail/participant_state.hpp"
 
 namespace astra
@@ -60,6 +61,16 @@ namespace astra
                 bool IsInitialized() const override;
 
             private:
+                /// Turn Fast DDS's intra-process delivery off for this process.
+                ///
+                /// The library default (INTRAPROCESS_FULL outside HAVE_STRICT_REALTIME
+                /// builds) makes a writer deliver to readers of the same process without
+                /// writing the transport, and a match between two participants of one
+                /// process then lives in that shortcut instead of in the wire path this
+                /// module is built on. See backend.cc for the full reasoning and
+                /// docs/design/astra_rmw_fastrtps_cpp.md §8.7.
+                static Result PrepareLibrarySettings();
+
                 /// Parse BackendOptions::domain as a decimal DDS domain id.
                 ///
                 /// DDS domains are created on demand, so "the domain does not exist" is not a

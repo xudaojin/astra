@@ -52,7 +52,16 @@ namespace astra
             {
 
                 const char* const kPrefix = "astra_rmw: fake_backend: ";
-                constexpr int kSeverityWarning = 2;
+                constexpr int kLevelWarning = 2;
+
+                /// A process unique guid for a participant or an endpoint. The reference
+                /// backend has one domain per process, so a counter is enough to satisfy
+                /// "domain unique" (ParticipantInfo::guid).
+                std::string NextGuid(const char* kind)
+                {
+                    static std::atomic<std::uint64_t> counter{0};
+                    return std::string(kind) + std::to_string(++counter);
+                }
 
                 Result MakeError(ErrorCode code, const std::string& message) { return Result::Error(code, message); }
 
@@ -90,7 +99,8 @@ namespace astra
                     std::string domain{"0"};
                     LogSink log_sink{};
                     bool initialized{false};
-                    std::map<std::string, TopicNameAndType> topics;
+                    /// Guids of the participants that are alive right now.
+                    std::set<std::string> participants;
                     std::vector<FakeSubscription*> subscriptions;
                     std::vector<FakePublisher*> publishers;
                     std::vector<FakeWaitSet*> wait_sets;
@@ -149,6 +159,7 @@ namespace astra
                     const std::string& TopicLocked() const { return topic_; }
                     const std::string& TypeNameLocked() const { return type_name_; }
                     const std::string& SchemaHashLocked() const { return schema_hash_; }
+                    const std::string& GuidLocked() const { return guid_; }
 
                 private:
                     std::shared_ptr<Hub> hub_;
@@ -156,6 +167,7 @@ namespace astra
                     std::string topic_;
                     std::string type_name_;
                     std::string schema_hash_;
+                    std::string guid_;
                     Qos qos_;
                     std::size_t capacity_;
                     std::deque<SerializedMessage> queue_;
@@ -223,6 +235,7 @@ namespace astra
                     /// Requires hub_->mutex.
                     const std::string& TypeNameLocked() const { return type_name_; }
                     const std::string& SchemaHashLocked() const { return schema_hash_; }
+                    const std::string& GuidLocked() const { return guid_; }
 
                 private:
                     std::shared_ptr<Hub> hub_;
@@ -230,6 +243,7 @@ namespace astra
                     std::string topic_;
                     std::string type_name_;
                     std::string schema_hash_;
+                    std::string guid_;
                     Qos qos_;
                 };
 
@@ -249,6 +263,12 @@ namespace astra
                     Result CreateGuardCondition(std::unique_ptr<GuardCondition>* out) override;
                     Result GetTopicNamesAndTypes(std::vector<TopicNameAndType>* out) const override;
                     const std::string& Domain() const override { return domain_; }
+                    Result CountEndpoints(const std::string& topic, EndpointCounts* counts) const override;
+                    Result GetParticipants(std::vector<ParticipantInfo>* out) const override;
+                    Result GetEndpointInfo(const std::string& topic, std::vector<EndpointInfo>* out) const override;
+
+                    /// The same guid this participant registered in the hub.
+                    const std::string& Guid() const { return guid_; }
 
                 private:
                     /// Requires hub_->mutex.
@@ -257,6 +277,7 @@ namespace astra
                     std::shared_ptr<Hub> hub_;
                     std::shared_ptr<LifeToken> life_;
                     std::string domain_;
+                    std::string guid_;
                 };
 
                 // --- FakeSubscription -------------------------------------------------------
@@ -265,8 +286,8 @@ namespace astra
                                                    std::string topic, std::string type_name, std::string schema_hash,
                                                    Qos qos, std::size_t capacity) :
                     hub_(std::move(hub)), life_(std::move(life)), topic_(std::move(topic)),
-                    type_name_(std::move(type_name)), schema_hash_(std::move(schema_hash)), qos_(qos),
-                    capacity_(capacity)
+                    type_name_(std::move(type_name)), schema_hash_(std::move(schema_hash)),
+                    guid_(NextGuid("fake-reader-")), qos_(qos), capacity_(capacity)
                 {
                 }
 
@@ -605,7 +626,8 @@ namespace astra
                                              std::string topic, std::string type_name, std::string schema_hash,
                                              Qos qos) :
                     hub_(std::move(hub)), life_(std::move(life)), topic_(std::move(topic)),
-                    type_name_(std::move(type_name)), schema_hash_(std::move(schema_hash)), qos_(qos)
+                    type_name_(std::move(type_name)), schema_hash_(std::move(schema_hash)),
+                    guid_(NextGuid("fake-writer-")), qos_(qos)
                 {
                 }
 
@@ -678,7 +700,7 @@ namespace astra
                     // publishing thread, never on a backend thread (docs/00-system-architecture.md §7).
                     if (sink.log != nullptr && !diagnostic.empty())
                     {
-                        sink.log(sink.user_data, kSeverityWarning, diagnostic.c_str());
+                        sink.log(sink.user_data, kLevelWarning, diagnostic.c_str());
                     }
                     return Result::Ok();
                 }
@@ -700,8 +722,12 @@ namespace astra
 
                 // --- FakeParticipant --------------------------------------------------------
 
+                // The guid is registered by FakeBackend::CreateParticipant(), which already holds
+                // hub_->mutex: the hub has one non-recursive mutex and no participant constructor
+                // may take it again.
                 FakeParticipant::FakeParticipant(std::shared_ptr<Hub> hub, std::string domain) :
-                    hub_(std::move(hub)), life_(std::make_shared<LifeToken>()), domain_(std::move(domain))
+                    hub_(std::move(hub)), life_(std::make_shared<LifeToken>()), domain_(std::move(domain)),
+                    guid_(NextGuid("fake-participant-"))
                 {
                 }
 
@@ -709,6 +735,7 @@ namespace astra
                 {
                     std::lock_guard<std::mutex> lock(hub_->mutex);
                     life_->alive.store(false);
+                    hub_->participants.erase(guid_);
                     for (FakeWaitSet* wait_set : hub_->wait_sets)
                     {
                         wait_set->NotifyLocked();
@@ -755,7 +782,6 @@ namespace astra
                     {
                         return usable;
                     }
-                    hub_->topics.emplace(topic, TopicNameAndType{topic, type_name, schema_hash});
                     auto publisher = std::make_unique<FakePublisher>(hub_, life_, topic, type_name, schema_hash, qos);
                     hub_->publishers.push_back(publisher.get());
                     *out = std::move(publisher);
@@ -793,7 +819,6 @@ namespace astra
                     {
                         return usable;
                     }
-                    hub_->topics.emplace(topic, TopicNameAndType{topic, type_name, schema_hash});
                     auto subscription =
                         std::make_unique<FakeSubscription>(hub_, life_, topic, type_name, schema_hash, qos, capacity);
                     hub_->subscriptions.push_back(subscription.get());
@@ -850,10 +875,119 @@ namespace astra
                     {
                         return usable;
                     }
-                    out->reserve(hub_->topics.size());
-                    for (const auto& item : hub_->topics)
+                    // The view is the live graph, not the history: a topic is in it while at least
+                    // one endpoint carries it, so destroying the last endpoint removes it
+                    // (docs/design/astra_rmw.md §3.11). Topic identity comes from the endpoints
+                    // themselves, which is what a real backend has to do as well.
+                    std::map<std::string, TopicNameAndType> graph;
+                    for (const FakePublisher* publisher : hub_->publishers)
+                    {
+                        graph.emplace(publisher->TopicName(), TopicNameAndType{publisher->TopicName(),
+                                                                               publisher->TypeNameLocked(),
+                                                                               publisher->SchemaHashLocked()});
+                    }
+                    for (const FakeSubscription* subscription : hub_->subscriptions)
+                    {
+                        graph.emplace(subscription->TopicName(),
+                                      TopicNameAndType{subscription->TopicName(), subscription->TypeNameLocked(),
+                                                       subscription->SchemaHashLocked()});
+                    }
+                    out->reserve(graph.size());
+                    for (const auto& item : graph)
                     {
                         out->push_back(item.second);
+                    }
+                    return Result::Ok();
+                }
+
+                Result FakeParticipant::CountEndpoints(const std::string& topic, EndpointCounts* counts) const
+                {
+                    if (counts == nullptr)
+                    {
+                        return InvalidArgument("Participant::CountEndpoints", "'counts' must not be null");
+                    }
+                    *counts = EndpointCounts{};
+                    if (topic.empty())
+                    {
+                        return InvalidArgument("Participant::CountEndpoints", "'topic' must not be empty");
+                    }
+                    std::lock_guard<std::mutex> lock(hub_->mutex);
+                    const Result usable = CheckUsable("Participant::CountEndpoints");
+                    if (!usable)
+                    {
+                        return usable;
+                    }
+                    for (const FakePublisher* publisher : hub_->publishers)
+                    {
+                        if (publisher->TopicName() == topic)
+                        {
+                            ++counts->publishers;
+                        }
+                    }
+                    for (const FakeSubscription* subscription : hub_->subscriptions)
+                    {
+                        if (subscription->TopicName() == topic)
+                        {
+                            ++counts->subscribers;
+                        }
+                    }
+                    return Result::Ok();
+                }
+
+                Result FakeParticipant::GetParticipants(std::vector<ParticipantInfo>* out) const
+                {
+                    if (out == nullptr)
+                    {
+                        return InvalidArgument("Participant::GetParticipants", "'out' must not be null");
+                    }
+                    out->clear();
+                    std::lock_guard<std::mutex> lock(hub_->mutex);
+                    const Result usable = CheckUsable("Participant::GetParticipants");
+                    if (!usable)
+                    {
+                        return usable;
+                    }
+                    out->reserve(hub_->participants.size());
+                    for (const std::string& guid : hub_->participants)
+                    {
+                        out->push_back(ParticipantInfo{guid});
+                    }
+                    return Result::Ok();
+                }
+
+                Result FakeParticipant::GetEndpointInfo(const std::string& topic, std::vector<EndpointInfo>* out) const
+                {
+                    if (out == nullptr)
+                    {
+                        return InvalidArgument("Participant::GetEndpointInfo", "'out' must not be null");
+                    }
+                    out->clear();
+                    if (topic.empty())
+                    {
+                        return InvalidArgument("Participant::GetEndpointInfo", "'topic' must not be empty");
+                    }
+                    std::lock_guard<std::mutex> lock(hub_->mutex);
+                    const Result usable = CheckUsable("Participant::GetEndpointInfo");
+                    if (!usable)
+                    {
+                        return usable;
+                    }
+                    for (const FakePublisher* publisher : hub_->publishers)
+                    {
+                        if (publisher->TopicName() == topic)
+                        {
+                            out->push_back(EndpointInfo{publisher->GuidLocked(), true, publisher->TypeNameLocked(),
+                                                        publisher->SchemaHashLocked()});
+                        }
+                    }
+                    for (const FakeSubscription* subscription : hub_->subscriptions)
+                    {
+                        if (subscription->TopicName() == topic)
+                        {
+                            out->push_back(EndpointInfo{subscription->GuidLocked(), false,
+                                                        subscription->TypeNameLocked(),
+                                                        subscription->SchemaHashLocked()});
+                        }
                     }
                     return Result::Ok();
                 }
@@ -899,7 +1033,9 @@ namespace astra
                         {
                             return NotInitialized("Backend::CreateParticipant", "the backend is not initialized");
                         }
-                        *out = std::make_unique<FakeParticipant>(hub_, hub_->domain);
+                        auto participant = std::make_unique<FakeParticipant>(hub_, hub_->domain);
+                        hub_->participants.insert(participant->Guid());
+                        *out = std::move(participant);
                         return Result::Ok();
                     }
 

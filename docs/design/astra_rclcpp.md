@@ -19,7 +19,7 @@ Publisher<T>、Subscription<T>、QoS、Timer、Executor、CallbackGroup 和**进
 
 对位 ROS 2 的分层意图：astra_rclcpp 之于 astra_rcl，等同于 rclcpp 之于 rcl。
 
-### 1.2 做什么（6 条）
+### 1.2 做什么（7 条）
 
 | # | 职责                                                                                                     | 落点                                                                                                            |
 |---|--------------------------------------------------------------------------------------------------------|---------------------------------------------------------------------------------------------------------------|
@@ -29,24 +29,27 @@ Publisher<T>、Subscription<T>、QoS、Timer、Executor、CallbackGroup 和**进
 | 4 | 进程内零拷贝直投：IntraProcessManager 的匹配、每订阅有界邮箱、唤醒 executor                                                   | src/intra_process_manager.cc、include/astra/rclcpp/intra_process_manager.hpp                                   |
 | 5 | 执行模型：Executor / SingleThreadedExecutor / MultiThreadedExecutor、CallbackGroup、回调异常捕获与上报、Timer 周期        | src/executor.cc、src/timer.cc、include/astra/rclcpp/callback_group.hpp                                          |
 | 6 | 生命周期与并发契约：Node/Publisher/Subscription/Timer 的所有权、shutdown 竞态、跨 context 拒绝                              | src/publisher.cc、src/subscription.cc、本文 §5                                                                    |
+| 7 | 节点图心跳（发布方）：每个节点 1 Hz 广播自己的名字/pid/host/后端/域/端点，端点变化即发，退出发 bye；配套消费方头与消息         | src/graph.cc、src/graph_heartbeat.cc、idl/graph.idl、include/astra/rclcpp/graph.hpp、本文 §3.10                     |
 
 ### 1.3 不做什么（防职责膨胀）
 
 1. **不直接调 DDS / rmw**：所有中间件访问都经 astra_rcl 的 C ABI；本模块只 include `astra/rcl/*.hpp`，
    不含 `astra/rmw` 或 `dds/` 任何头（验收时用 `grep` 检查，见 §8）。
-2. **不定义消息类型**：消息来自 astra_idl 生成的 Protobuf 类；本模块不含任何 .proto。
+2. **不定义业务消息类型**：业务消息来自 astra_idl 生成的 IDL 类型（唯一来源，docs/03 D22）；本模块唯一的
+   消息定义是自己的协议消息 `astra.graph.msg`（`idl/graph.idl`，§3.10），它描述的是节点身份，不是业务数据。
 3. **不做参数系统**（astra_parameters）、**不做组件容器**（astra_components）、
    **不做 Service/Client**（本里程碑未冻结其契约）。
-4. **不做图查询工具**：topic/节点列举属于 astra_tools；docs/03 D11 已记录 Cyclone 11.0.1 的
-   发现能力只有进程内视图，本模块不假装有跨进程图。
+4. **不做图查询工具**：topic/端点清单属于 astra_tools，由 rmw 层的 DDS builtin 视图提供；docs/03 D11
+   已记录 Cyclone 11.0.1 没有跨进程图枚举 API。本模块只**发布**自己节点的身份（§3.10），不查询、也不
+   假装拥有跨进程图。
 5. **不实现零拷贝的无锁版本**：本期交付正确性与语义，不是极致吞吐（见 §5.7）。
 
 ### 1.4 与相邻模块的接线
 
 - 向下：astra_rcl（Context/Node/Publisher/Subscription/WaitSet/GuardCondition/Timer/QoS）、
-  astra_typesupport（TypeSupportPtr / TypeRegistry / ProtobufTypeSupport）、
+  astra_typesupport（TypeSupportPtr / TypeRegistry / IDL ops 表适配）、
   astra_clock（Timer 的时间源）、astra_logging（回调异常与生命周期诊断）、
-  astra_rcutils（error state）、protobuf（google::protobuf::Message）。
+  astra_rcutils（error state）。S6-2 之后本模块没有第三方消息运行库依赖（docs/03 D22）。
 - 向上：examples/（publisher、subscriber、README 逐字片段）是唯一的消费者，也是验收证据。
 
 ## 2. 分层与两条数据通路
@@ -62,7 +65,7 @@ Publisher<T>::publish(const T&)
   ├─ transport_needed()？（§5.5 的判定式）                       │
   │    matched>0、或 transient-local、且非 kIntraProcessOnly    │
   │    是 → astra_rcl_publish(handle, &message)                 │
-  │           → vtable: TypeSupport::serialize                  │
+  │           → vtable: TypeSupportHandle::serialize                  │
   │           → 后端 CDR → DDS DataWriter                       │
   └─ 结束（publish 内不跑用户回调）                             │
                                                                 ▼
@@ -120,7 +123,7 @@ auto other = astra::rclcpp::Node::make_shared("vehicle_node");
 | 实体                                                                                           | 契约                                                                                                                                                                                       |
 |----------------------------------------------------------------------------------------------|------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
 | Context::make_shared(ContextOptions)                                                         | 创建一个 rcl context（= 一个 DDS participant）。失败抛 RCLError：NOT_FOUND（后端装不上）、INVALID_STATE（本进程已用别的 domain 初始化过该后端）、INVALID_ARGUMENT（domain 越界）。                                                  |
-| ContextOptions                                                                               | backend_name / backend_library_path / domain_id，默认值与 astra_rcl 一致（cyclonedds、由 loader 解析路径、domain 0）。                                                                                    |
+| ContextOptions                                                                               | backend_name / backend_library_path / domain_id，默认值与 astra_rcl 一致（**fastrtps**、由 loader 解析路径、domain 0；默认后端见 docs/03 D20）。                                                                                    |
 | Context::shutdown()                                                                          | 幂等。先 cancel 属于本 context 的 executor（唤醒阻塞的 spin），再强制 fini 全部 node，最后释放 rcl context。之后 is_valid()==false，节点上的任何操作抛 NOT_INITIALIZED。                                                         |
 | Context::~Context()                                                                          | 未 shutdown 则 shutdown。                                                                                                                                                                   |
 | init(argc, argv)                                                                             | 建默认 context。识别 --domain-id/-d、--backend、--backend-lib，其余参数忽略（用户程序可透传）；后端路径也可由 ASTRA_RMW_LIBRARY_DIR 提供（astra_rcl 的既有机制）。失败返回 false 并写 rcl error state；重复调用返回 false（ALREADY_INITIALIZED）。 |
@@ -129,7 +132,7 @@ auto other = astra::rclcpp::Node::make_shared("vehicle_node");
 | Node(name, ns="/", context=nullptr)                                                           | **public** 构造函数（ROS 2 惯用法：`class X : public Node` + `std::make_shared<X>()`）。context 为空时用默认 context；没有默认 context 抛 NOT_INITIALIZED。name 为空、namespace 非法、context 已关闭 → 抛 RCLError。析构是 virtual，用 Node::SharedPtr 释放派生对象也正确。 |
 | Node::make_shared(name, ns="/", context=nullptr)                                             | 等价于 `Node::SharedPtr(new Node(...))`，委托上面那个构造函数；只为「不需要派生」的调用点保留。                                                                    |
 | Node::get_logger()                                                                           | 返回 `astra::logging::Logger&`（**名字 = 节点名**，见 §3.7）。进程内稳定、任意线程可用、const 成员函数。                                                                                     |
-| Node::create_publisher<T>(topic, qos, PublisherOptions{})                                    | 见 §3.3。失败抛 RCLError（topic 非法、QoS 非法、节点已关闭、类型无 TypeSupport）。                                                                                                                              |
+| Node::create_publisher<T>(topic, qos, PublisherOptions{})                                    | 见 §3.3。失败抛 RCLError（topic 非法、QoS 非法、节点已关闭、类型无 TypeSupportHandle）。                                                                                                                              |
 | Node::create_publisher<T>(topic, depth, PublisherOptions{})                                  | ROS 2 写法 `create_publisher<T>(topic, 10)`：等价于 `create_publisher<T>(topic, QoS(depth))`。不会与上面那条歧义——`QoS(std::size_t)` 是 explicit，整数不可能隐式转成 QoS。                           |
 | Node::create_subscription<T>(topic, qos, callback, SubscriptionOptions{})                    | callback 有两种形态：std::function<void(std::shared_ptr<const T>)> 与 std::function<void(const T&)>。                                                                                            |
 | Node::create_subscription<T>(topic, depth, callback, SubscriptionOptions{})                  | ROS 2 写法 `create_subscription<T>(topic, 10, cb)`，两种回调形态各一条；同样不会与 QoS 版本歧义。                                                                                                  |
@@ -242,43 +245,239 @@ template <typename T> class Publisher final : public PublisherBase {
 | `Node::get_logger()`   | 任意线程              | 返回 astra_logging 的 Logger 引用（进程内稳定、永不被销毁）；级别过滤是原子读                         |
 | `ASTRA_*` 日志宏         | 任意线程              | 每次调用只碰栈缓冲 + Logger::log；不同线程的同一 logger 由 astra_logging 串行化                                    |
 | `IntraProcessManager`  | 任意线程              | 单例，内部互斥量；只在 deliver 内触发 guard                                                      |
-| `type_support_of<T>()` | 任意线程              | 只读 TypeRegistry（shared_mutex）；纯函数语义                                                |
+| `type_support_of<T>()` | 任意线程              | 只读每个类型的静态 `TypeSupportPtr`（首次调用构造，之后无锁）；纯函数语义                      |
 
-### 3.7 ROS 2 惯用法：可继承的 Node、depth 重载、printf 日志宏
+### 3.7 ROS 2 惯用法：可继承的 Node、depth 重载、日志只走 ALOG*
 
 这三处来自真实迁移反馈：一段 ROS 2 代码几乎要重写才能跑在 Astra 上。补齐它们的做法是**没有新增
 第二套实现**——全部落在已有的 Node / QoS / astra_logging 之上。
+
+> **修订（D17-rev1）**：本层曾额外提供一套 printf 风格日志宏（`ASTRA_` 前缀那一族）。
+> 它们已**整体删除**：全树只有 astra_logging 的流式宏一套用户日志接口，理由与替换写法见
+> `docs/03-decisions.md` D17 的修订段。
 
 | 惯用法                                   | 落地                                                                                                        |
 |---------------------------------------|-----------------------------------------------------------------------------------------------------------|
 | `class X : public Node`                | 构造函数 public（§3.2），`std::make_shared<X>()` 直接可用；`Node::make_shared()` 保留并委托同一个构造函数；析构改为 virtual |
 | `create_publisher<T>("t", 10)`         | depth 重载，等价于 `QoS(depth)`；与 QoS 版本不歧义（`QoS(std::size_t)` 是 explicit，整数无法隐式转成 QoS）                      |
 | `create_subscription<T>("t", 10, cb)`  | 同上；两种回调形态（`shared_ptr<const T>` 与 `const T&`）都有 depth 版本，不出现「一个形态能写、另一个不能」的半迁移状态        |
-| `RCLCPP_INFO(logger, fmt, ...)`        | `<astra/rclcpp/logging.hpp>` 的 `ASTRA_<LEVEL>_TO(logger, fmt, ...)`（LEVEL = TRACE/DEBUG/INFO/WARN/ERROR/FATAL）    |
+| `RCLCPP_INFO(logger, fmt, ...)`        | astra_logging 的六个流式宏之一：`ALOGI << ...`（Kind 六档：Trace/Debug/Info/Warn/Error/Fatal，一档一个宏；全部写默认 logger，行里带进程名） |
 
-`ASTRA_*` 宏的契约：
+`ALOG*` 宏的契约（唯一用户日志接口）：
 
 | 项          | 契约                                                                                                                              |
 |------------|---------------------------------------------------------------------------------------------------------------------------------|
-| 参数        | `(logger, fmt, ...)`：logger 是 `astra::logging::Logger&`（通常 `get_logger()`），宏只求值一次                                         |
-| 格式化      | 内部 `vsnprintf` 到**固定 1024 字节**的栈缓冲：超长参数被安全截断（vsnprintf 语义），首字节清零、末字节强制置 0，不溢出、不越界读                        |
-| 过滤顺序    | 先 `logger.should_log(severity)`，级别关掉时一次格式化都不做                                                                                |
-| 记录内容    | severity / file(`__FILE__`) / line / thread_id / process_id / stamp_ns / message，交给 `logger.log(record)`                          |
-| 不改 astra_logging | 只调用其公开 API（`Logger::should_log`/`log`/`name`、`LogRecord`）；`ASTRA_*` 流式宏原样继续工作，同一个 sink 同时收两种记录                 |
-| 参数规则    | printf 语义：`std::string` 传 `.c_str()`，`std::size_t` 用 `%zu`；声明带 `format(printf, 5, 6)`，编译器按格式串检查实参              |
-| `_TO` 后缀 | `ALOGI` 这类不带后缀的名字是 astra_logging 的**流式**宏（对象式宏，展开成临时流对象）；一个名字不可能既是对象式又是函数式，所以 printf 族是 `ASTRA_INFO(logger, ...)`，两族同处一个翻译单元合法 |
+| 写法        | `ALOGT/ALOGD/ALOGI/ALOGW/ALOGE/ALOGF` —— **宏集合就这六个**，全部写默认 logger `"astra"`；没有具名变体，也没有 printf 族（D24）                 |
+| 求值        | 宏是一个 prvalue 临时流对象（表达式），`if (x) ALOGI << "a"; else ALOGW << "b";` 合法；kind 只求值一次                                    |
+| 过滤顺序    | 构造函数里先 `Logger::should_log(kind)`；被过滤时任何 `operator<<` 都不执行，参数不进缓冲区（单测用计数类型锁定）                                   |
+| 记录内容    | kind / file(`__FILE__`) / line / function(`__builtin_FUNCTION()`) / thread_id / process_id / stamp_ns / message，由析构函数交给 `Logger::log` |
+| 行格式      | 由 astra_logging 统一：`2026-12-07 12:34:56.789 [INFO] [astra_example_publisher] message`（Timestamp/Level/ProgressName/Message）；File Context 与 Function Name 是默认关闭的开关，ProgressName 用 `set_progress_name_enabled(false)` 关掉（`format.hpp`、D24） |
 | 不提供 `RCLCPP_*` | 理由见 astra_rclcpp/README.md §7：同名宏在同时 include ROS 2 头的翻译单元里会静默改写调用点，把「走谁的实现」变成 include 顺序的函数 |
 
 `get_logger()` 的命名规则：**名字就是节点名**（`get_logger().name() == name()`），不加前缀、不拼
 namespace。由此产生的语义必须写清：**同名节点共享同一个 logger 实例**（astra_logging 的注册表按名字
 建、且永不销毁），所以 `set_level()` 作用在「这个名字」上，而不是「这个对象」上。级别默认继承进程默认
-（Warn），本层**不**把节点 logger 抬到 INFO——那会覆盖应用自己的日志配置；要 INFO 输出由程序显式
+（`Kind::Trace`，即 0：什么都不隐藏），本层**不**替应用改写级别——要更安静由程序显式
 `set_default_level(...)` 或 `get_logger().set_level(...)`。
 
+`get_logger()` 是**程序化句柄**，不是日志入口：节点代码打日志一律用 `ALOG*` 宏（写默认 logger），
+行里显示的是进程名而不是 logger 名（D24）。节点名的价值在过滤与 API 上——按节点单独调级别、
+把名字拼进 discovery/工具输出——而不在默认日志行里。
+
 可运行的证据在 §7：`examples/src/publisher.cc` / `subscriber.cc` 是 ROS 2 教程
-那两个程序的逐行移植，只做三处机械替换（`rclcpp::` → `astra::`、`RCLCPP_INFO` → `ASTRA_INFO`、
-消息类型换成 `astra::demo::strings::String`），由 `examples.two_process` 跨进程守住；
+那两个程序的逐行移植，只做三处机械替换（`rclcpp::` → `astra::`、
+`RCLCPP_INFO(logger, fmt, ...)` → `ALOGI << ...`、消息类型换成 IDL 生成的类型），
+由 `examples.two_process` 跨进程守住；
 `astra_rclcpp.derived_node` 覆盖继承构造、logger 命名、depth 重载与 500 ms 定时器。
+
+### 3.10 节点图心跳：/astra/discovery_info（节点身份广播）
+
+工具的"系统里有哪些 topic / 哪些节点"从来不是靠 DDS 图枚举回答的：Cyclone 11.0.1 的 C API 没有
+"列出所有 topic/participant"（docs/03 D11）。本模块因此只提供**发布方**：每个节点把自己是谁广播出去，
+`astra_tools` 订阅它，完成"端点属于哪个节点"这一步。本节是这条通道的完整契约。
+
+#### 3.10.1 与 rmw 图查询的分工（ROS 2 同款）
+
+| 工具要回答的问题                                     | 数据来源                                                                    |
+|-----------------------------------------------|---------------------------------------------------------------------------|
+| 有哪些 topic、它们的类型、各自的发布/订阅端点计数                 | rmw 层的 DDS builtin 视图（DCPSPublication / DCPSSubscription / DCPSTopic，docs/03 D11 的选项 1） |
+| 哪个节点、pid、host、哪个 rmw 后端、哪个域                    | **本节的心跳**：DDS builtin 样本里没有节点名、没有 pid、也没有 host                          |
+| 某个端点属于哪个节点                                    | 心跳的 `endpoints` + 节点名：把 rmw 的端点视图按节点归位                                      |
+
+这正是 ROS 2 的分工：`ros2 topic list` 问的是 rmw 图查询，节点名走 `ros_discovery_info`。Astra 的
+对应物是 `/astra/discovery_info`。**不要把两件事混给一方**：rmw 图查询给不出节点名，心跳给不出
+"这个进程之外的 topic 全集"，工具两者都要用到。
+
+#### 3.10.2 通道契约
+
+| 项       | 契约                                                                                                              |
+|---------|-----------------------------------------------------------------------------------------------------------------|
+| topic    | `/astra/discovery_info`（唯一来源：`astra::rclcpp::kDiscoveryInfoTopic` / `GraphTopicName()`，头文件 `<astra/rclcpp/graph.hpp>`） |
+| 消息      | `astra.graph.msg.NodeState`（含 `astra.graph.msg.Endpoint`），IDL 定义见 `astra_rclcpp/idl/graph.idl`；由 `astra_generate_idl_types(... PACKAGE astra_rclcpp INSTALL_REGISTRY TYPE_SUPPORT_BRIDGE)` 生成进 `astra_rclcpp` 目标本身，注册表按包装到 `share/astra/types/astra_rclcpp`（docs/09 §2），类型支持走 ADL 钩子（docs/design/astra_typesupport.md §9.10） |
+| QoS     | keep_last(100) + reliable + volatile                                                                             |
+| 生产者     | 每个 `astra::Node`：构造时启动，心跳定时器注册在**该节点的实体表**里，由该节点的 executor 驱动                                                  |
+| 消费者     | 自己 `create_subscription<astra::graph::msg::NodeState>(astra::rclcpp::kDiscoveryInfoTopic, astra::QoS(100), cb)` 即可 |
+
+字段一一对应（`idl/graph.idl` ↔ 被它替换掉的 `proto/graph.proto`；成员顺序就是原字段号 1..9，
+两者是逐条对应的迁移，不是重新设计）：
+
+`NodeState`：
+
+| IDL 成员              | IDL 类型                  | 原 protobuf 字段    | 语义                                                                                             |
+|---------------------|-------------------------|------------------|------------------------------------------------------------------------------------------------|
+| `name`              | `string`                | 1 `string`       | 与 `Node::name()` 逐字一致                                                   |
+| `namespace_`        | `string`                | 2 `string`       | 与 `Node::namespace_()` 逐字一致；`namespace` 是 IDL 关键字（不区分大小写，docs/07 §4.1），所以保留旧名 |
+| `host`              | `string`                | 3 `string`       | `gethostname()`；读一次（构建心跳时）缓存                                                              |
+| `pid`               | `long`（int32）          | 4 `int32`        | `astra_rcutils_get_pid()`                                                                          |
+| `stamp_ns`          | `long long`（int64）     | 5 `int64`        | 系统时间（Unix epoch 纳秒），消费方用它判陈旧（volatile QoS 没有历史可补）                                          |
+| `endpoints`         | `sequence<Endpoint>`    | 6 `repeated Endpoint` | 该节点**当前**的发布者与订阅者；**不含**心跳自己的发布者，也不含订阅本通道的消费方端点（按 topic 过滤） |
+| `is_alive`          | `boolean`               | 7 `bool`         | 心跳为 true；bye 为 false                                                                           |
+| `rmw_implementation` | `string`                | 8 `string`       | 本进程后端名（`ContextOptions::backend_name`，默认 `"fastrtps"`，也可为 `"cyclonedds"`）：工具要能区分不同后端的心跳                     |
+| `domain`            | `string`                | 9 `string`       | 域 id 的字符串形式（`Context::domain_id()`）：工具要能区分不同域的心跳                                         |
+
+`Endpoint`：
+
+| IDL 成员         | IDL 类型   | 原 protobuf 字段 | 语义                                                                                            |
+|----------------|----------|---------------|-----------------------------------------------------------------------------------------------|
+| `topic`        | `string` | 1 `string`    | 端点的 topic（规范化后带一个前导 `/`）                                                                     |
+| `type_name`    | `string` | 2 `string`    | 端点的业务类型名（`TypeSupportHandle::type_name()`，与写进端点 USER_DATA 的是同一份，D19）                              |
+| `is_publisher` | `boolean` | 3 `bool`     | true = 发布者，false = 订阅者                                                                         |
+
+两个 struct 都显式 `@appendable`（docs/07 §5 的默认值）：新增一个成员对旧消费方仍然可读，这是"工具与节点不必同时升级"的前提。
+`string` 在 IDL 里是无界 UTF-8，与 protobuf 的定义一致；`@appendable` 在 XCDR1 下的成员布局与 `@final` 相同，
+所以这次迁移改的是**schema 的来源**（.idl 而不是 .proto）与**线格式**（XCDR1 而不是 protobuf），字段本身与它们的语义一个都没动。
+
+#### 3.10.3 节奏（cadence）与三件事
+
+1. **1 Hz**：心跳定时器周期 1 s（steady clock），每次 tick 无条件发一条。节点即使没有任何端点也发——
+   "这个节点在、但什么都没发布"本身是信息。
+2. **端点变化即发**：`Node::create_publisher()/create_subscription()` 注册完实体后调用
+   `NodeImpl::notify_endpoints_changed()`，心跳重算端点指纹，**只有变化时**才额外发一条（不变化就不发，
+   否则每个 create 都会污染通道）。
+3. **bye**：`NodeImpl::shutdown()`（`Node::shutdown()` 与 `Context::shutdown()` 都经过它）和 `~Node`
+   调用 `GraphHeartbeat::Stop()`：先发一条 `is_alive=false`（best effort，此时节点仍可发布），再释放
+   发布者、取消定时器。Stop 幂等，所以"每个节点恰好一条 bye"是**结构性**保证，不靠计数。
+
+端点**减少**（发布者析构）没有立即发布的钩子：实体析构不回钩节点，下一次 1 Hz 心跳即收敛（≤1 s）。
+消费方必须按"最后一条样本就是真相"来用，不能自己累加。
+
+#### 3.10.4 生命周期、所有权与线程（为什么不会有 use-after-free）
+
+- **所有权**：`Node`（句柄）拥有 `GraphHeartbeat`；心跳拥有 `Publisher<NodeState>`；发布者拥有
+  `NodeImpl`；而 `NodeImpl` 只通过 `weak_ptr` 回头看心跳。**没有环**，且 `Context::shutdown()`
+  能通过那个 weak_ptr 让每个节点发出自己的 bye。
+  反过来（心跳放进 `NodeImpl`）会成环：`NodeImpl` → 心跳 → 发布者 → `NodeImpl`，节点永不释放——这就是
+  所有权这样切的唯一原因。
+- **定时器归属**：心跳的 `Timer` 由 `Node::create_wall_timer()` 创建，因此注册在节点的实体表里，
+  executor 通过 `add_node()` 就能拿到它——"心跳属于节点自己的 executor"不是约定，是注册位置。
+- **回调只持 weak_ptr**：句柄销毁后，已经在 executor 队列里的那一次 tick 拿到空指针，什么都不做；
+  已经开始的 tick 则持有强引用，与 `Stop()` 串行（同一个互斥量）。因此 `Node` 销毁或 context
+  shutdown 之后**不会再发出任何样本**，也没有悬空访问。
+- **锁序**（三处一致，无反向嵌套）：心跳互斥量 → 节点共享锁（发布时）；`create_*()` 先放实体锁再取
+  心跳互斥量；`shutdown()` 先 `Stop()`（发 bye，取共享锁）再取节点独占锁——因为独占锁与发布互斥，
+  bye 必须在取独占锁**之前**发出。
+- **失败不传染**：心跳创建失败（类型支持缺失、实体创建被拒）只记一条 `ALOGW`，节点照常工作；心跳是
+  便利设施，不是节点能用的前提。
+
+#### 3.10.5 开关：ASTRA_GRAPH_DISCOVERY
+
+| 值                   | 行为                                                       |
+|---------------------|----------------------------------------------------------|
+| 未设置 / 空 / 其它任何值     | **开启（默认）**：每个节点一条心跳                                       |
+| 精确等于 `"0"`         | **完全关闭**：不创建发布者、不创建定时器、不占用 topic，节点与普通实体不受影响             |
+
+实现细节与理由：按**节点构造时**读（因此进程内 `setenv` 之后新建的节点才受影响，测试可以据此验两个方向）；
+只认精确的 `"0"`，写成 `"false"`/`"off"` 一律视为开启——拼错不该悄悄改变系统拓扑。
+
+为什么允许关：心跳是给工具看的**可选**通道，代价是每个节点一个 DDS writer 和 1 Hz 的固定流量。生产里
+不需要"端点归位到节点"时（或对流量敏感的边缘设备）可以关掉；关掉之后 `astra topic list` 这类只依赖
+rmw 图查询的能力照常可用——这是"少一个可选通道"，不是降级。
+
+#### 3.10.6 为什么不用 DDS 图查询代替它
+
+- Cyclone 11.0.1 的 C API 没有枚举接口：`dds_get_children` 只能遍历**本 participant** 自己的子实体，
+  `dds_find_topic` 要求你先知道名字（docs/03 D11）。节点名、pid、host 在 DDS 图里**根本没有**字段承载。
+- 即使走 builtin 视图（D11 选项 1，rmw 层正在补的是 topic/端点计数），builtin 样本也只描述端点，不描述
+  "哪个进程、哪个节点、哪个后端/域"——那正是本节广播的字段。
+- 所以这里是**分工**而不是替代：图查询回答"有什么"，心跳回答"是谁"。
+
+#### 3.10.7 已知边界（消费方必须知道）
+
+- **volatile**，没有历史：晚加入的消费方要等下一个 1 Hz 样本；用 `stamp_ns` 判陈旧，用
+  `is_alive=false` 主动删除，不要等超时。
+- **只看得到跑了 Astra 节点的进程**：没有任何 `astra::Node` 的进程在本 topic 上什么都不留；
+  纯 DDS/其它中间件的端点只能由 rmw 图查询看到。
+- **端点减少最多晚 1 s**（见 §3.10.3）。
+- **同域多 context**：同一个进程的多个 context 共享一个 participant，两个节点同名时消费方无法区分——
+  节点名在本协议里就是主键，应用侧要保证唯一（与 ROS 2 的节点名语义一致）。
+
+### 3.11 图查询封装与字节级订阅（工具层的数据入口）
+
+`astra_tools` 需要两样东西：**域里有什么**（图查询）和**在线路上跑的是什么字节**（不做编译期解码的样本）。
+本版在 `astra_rclcpp` 里各加一层薄封装，都是纯追加：既有类、函数、语义不变。
+
+#### 3.11.1 `Context` 的四个图查询方法
+
+```cpp
+struct GraphTopic        { std::string name, type_name, schema_hash; };
+struct GraphEndpointCounts { std::size_t publishers{0}, subscribers{0}; };
+struct GraphEndpoint     { std::string guid; bool is_publisher{false}; std::string type_name, schema_hash; };
+
+std::vector<GraphTopic>          get_topic_names_and_types() const;
+GraphEndpointCounts              count_endpoints(const std::string& topic) const;
+std::vector<std::string>         get_participant_guids() const;
+std::vector<GraphEndpoint>       get_endpoint_info(const std::string& topic) const;
+```
+
+- **为什么在 `Context` 上**：一个 context 就是**一个** participant（`docs/design/astra_rcl.md` §3.14.1）。
+  图查询挂在 context 上，"工具不要再建 participant"这件事就没有别的入口可以违反。
+- **错误**：全部 `throw RCLError`（`ASTRA_RCL_RET_NOT_INITIALIZED` / `UNSUPPORTED` / `ERROR`），
+  错误串带 topic 名；空域返回空 `vector` 而不是异常。
+- **线程**：四个方法都是 const，可在任意线程调用，包括应用线程正在发布时。
+- **值语义**：返回 `std::vector` + `std::string`，C ABI 的数组在内部类里 init/fini
+  （RAII），调用方拿不到任何需要手动释放的东西——这是"工具不必碰 C ABI"的落地方式。
+
+#### 3.11.2 `SerializedSubscription` 与 `Node::create_serialized_subscription()`
+
+```cpp
+struct SerializedSample { std::string type_name, schema_hash;
+                          std::int64_t sequence_number{0}, stamp_sec{0};
+                          std::uint32_t stamp_nanosec{0};
+                          std::vector<std::uint8_t> payload; };
+
+class SerializedSubscription {
+public:
+    const std::string& topic_name() const;  const std::string& type_name() const;
+    const std::string& schema_hash() const; bool is_valid() const;
+    /// 非阻塞；有样本 true 并填 sample，队列空 false。失败抛 RCLError。
+    bool take(SerializedSample* sample);
+};
+
+SerializedSubscription::SharedPtr
+Node::create_serialized_subscription(const std::string& topic, const std::string& type_name,
+                                     const std::string& schema_hash, const QoS& qos,
+                                     std::size_t capacity = 0);
+```
+
+| 契约 | 内容 |
+| --- | --- |
+| 与非类型化读者的区别 | `Subscription<T>` 每帧反序列化进 `T`；本类只交信封 + payload，**不需要** `T` |
+| 底层 | `astra_rcl_subscription_init()` + `astra_rcl_take_serialized()`（`docs/design/astra_rcl.md` §3.14.4）；vtable 的 `serialize`/`deserialize` 是"拒绝"占位实现，永不调用 |
+| 类型守卫生效 | 读者用传入的 `type_name`/`schema_hash` 建；身份不符的样本被 rcl 丢弃并计为"本次为空" |
+| 参数校验 | 空 `type_name`、不是 32 位小写 hex 的 `schema_hash` → `RCLError(INVALID_ARGUMENT)`，并说明"对端没写身份就不能订" |
+| 生命周期 | 但 Node 先结束时 `take()` 抛 `NOT_INITIALIZED`；析构幂等（节点已经 fini 过 reader 就什么都不做） |
+| 与 executor 的关系 | **不是** executor 实体、没有回调：这是给**轮询式**调用方（CLI）用的，`take()` 不会阻塞 |
+| 线程 | `take()` 在节点共享锁下进行，可与节点内其它实体并发；同一对象不承诺多线程同时 take |
+
+为什么不直接给 `Subscription<T>` 加一个"原始模式"：类型化与字节级是两种契约（一个要 `T`，
+一个不要），合成一个类会让 `Subscription<T>` 的每个成员都变成"在某种模式下不适用"。
+分开的代价只是多一个 40 行的类，收益是两条路径各自可读、可测。
+
+#### 3.11.3 消费方
+
+`astra_tools`（`docs/design/astra_tools.md`）：`topic list/info` 用 3.11.1，
+`topic echo/hz` 用 3.11.2，`node *` 用 §3.10 的心跳订阅。三条数据来源的边界因此固定：
+**图回答"有什么"，心跳回答"是谁"，字节级订阅回答"线上到底跑了什么"。**
 
 ## 4. 内部结构
 
@@ -301,7 +500,7 @@ namespace。由此产生的语义必须写清：**同名节点共享同一个 lo
   （publish_raw、take_into）。这一条同时解决 UAF 与 shutdown 竞态（§5.2）。
 - **vtable 桥**：detail::MakeTypeSupportVtable(TypeSupportPtr) 生成 4 个 C 函数指针。因为 astra_rcl 的
   C ABI 函数签名不带实例指针（docs/design/astra_rcl.md §3.2），serialize/deserialize 从**线程局部**
-  RclCallScope 读「当前这次 rcl 调用属于哪个实体的 TypeSupport」。这样：一个实体一个 TypeSupport
+  RclCallScope 读「当前这次 rcl 调用属于哪个实体的 TypeSupportHandle」。这样：一个实体一个 TypeSupportHandle
   （而不是一个进程一个），测试也可以注入计数装饰器（§7.2），而且不需要为此修改 astra_rcl 的 ABI。
 - **错误映射**：ensure_rcl/throw_rcl_error 把 astra_rcl_ret_t + 线程 error state 转成 RCLError
   （code() 保留返回码），因此上层任何失败都只有一个异常类型。
@@ -315,15 +514,30 @@ namespace。由此产生的语义必须写清：**同名节点共享同一个 lo
    实现用 if constexpr + std::void_t<decltype(astra_msg_type_support(static_cast<T*>(nullptr)))>
    做检测，未限定调用在实例化点由 ADL 找到它。生成代码因此**不依赖客户端层**，本模块也**不 include**
    生成代码。
-2. **TypeRegistry 回退**：没有钩子时用 `T::descriptor()->full_name()` 在
-   astra::typesupport::TypeRegistry 里查——生成代码在静态初始化时就会注册（docs/design/astra_idl.md）。
-   这条路径让「生成代码早于钩子」的消息包照样可用，也是 astra_idl 与 astra_rclcpp 的版本解耦点。
-3. 都失败 → 抛 RCLError(NOT_FOUND)，消息里带全名并说明「链接生成包的 <stem>.astra.cc，或提供 ADL
-   钩子」；若 T 既不是 Protobuf 消息也没有钩子，则是**编译期** static_assert（运行期无法把字节变成
-   该类型）。
+2. **（已删除，S6-2）TypeRegistry 回退**：protobuf 时代没有 ADL 钩子时用 `T::descriptor()->full_name()` 在
+   astra::typesupport::TypeRegistry 里查。protobuf 退场后（docs/03 D22）没有任何生成代码再注册 protobuf 全名，
+   这条分支随之删除；没有 ops 表钩子的类型现在是编译期 static_assert，而不是运行期 NOT_FOUND。
+3. **IDL 类型的 ops 表**（S6a）：`astra_idl` 生成的每种结构体在生成头里提供一个 ADL 钩子
+   `inline const ::astra::typesupport::IdlTypeSupportOps* astra_idl_type_support_ops(const T*);`，
+   本层用同样的 if constexpr + std::void_t 检测它，然后调用
+   `astra::typesupport::make_idl_type_support(*ops)` 得到一个 `TypeSupportPtr`：`type_name` 是 IDL 全限定名、
+   `schema_hash` 来自生成的 schema 表、`serialize`/`deserialize` 走该类型的 XCDR1 码器。
+   每个类型只构造一次（函数内 `static`），两次调用返回同一个对象，实体按指针比较身份时行为与
+   旧 protobuf 路径一致（历史）。**注意**：这条路径要求目标编译了生成器的 `TYPE_SUPPORT_BRIDGE`（唯一实例化码器的
+   TU），否则链接期缺 `*_type_support_ops` 的定义——那是刻意的失败方式，不做运行期探测。
+4. 都失败 → 抛 RCLError(NOT_FOUND)，消息里带全名并说明「链接生成包的 <stem>.astra.cc，或提供 ADL
+   钩子」；若 T 三者都不是，则是**编译期** static_assert（运行期无法把字节变成该类型）。
 
 - `resolve_type_support<T>(override)`：PublisherOptions/SubscriptionOptions 的 type_support 非空时
   优先（计数装饰器、宿主自管实例）。
+- **为什么本层只看到一张表、看不到码器**：码器是类模板 `astra::typesupport::TypeSupport<T>`，只在实例化它的
+  翻译单元里存在，而运行时的 `astra::typesupport::TypeSupportHandle` 是普通（非模板）类。D23 改名之后两者
+  **不同名**，同一个 TU 可以同时包含两个头；本层仍然只拿 ops 表（纯函数指针）是因为**依赖方向**：运行时不
+  include 码器。`make_idl_type_support()` 在 astra_typesupport 自己的 TU 里把表包成 `TypeSupportHandle`。
+  细节见 `docs/design/astra_typesupport.md` §9.1、§9.10；生成头为什么没有 `using TypeSupport = ...` 成员别名
+  记在 `docs/08-type-model.md` §3.1（现在是「不必要」而不是「编译不过」）。
+- **取样本用的探针**：`Subscription<T>::take_transport_message()` 复用一个 `T` 探针，  样本移出后要清空它。IDL 聚合体没有 `Clear()`（protobuf 消息曾用它），于是按 `detail::HasClear<T>`
+  分支：有 `Clear()` 就调用，否则 `*probe_ = T{}`。两种消息共用同一条取样本路径。
 
 ### 4.3 IntraProcessManager：键、邮箱、生命周期
 
@@ -331,8 +545,8 @@ namespace。由此产生的语义必须写清：**同名节点共享同一个 lo
 struct IntraProcessKey {                 // 四元组，缺一不匹配
   const Context* context;                // 两个 domain 的进程内实体不互通
   std::string topic;                     // 归一化到前导 '/'（取 rcl 的归一化结果）
-  std::string type_name;                 // TypeSupport::type_name()
-  std::string schema_hash;               // TypeSupport::schema_hash()
+  std::string type_name;                 // TypeSupportHandle::type_name()
+  std::string schema_hash;               // TypeSupportHandle::schema_hash()
 };
 ```
 
@@ -499,9 +713,9 @@ transient-local（晚加入者要能取到历史）。两者都不满足时 publ
 | 扩展                                          | 改动位置                                                                                        | 不需要改                    |
 |---------------------------------------------|---------------------------------------------------------------------------------------------|-------------------------|
 | **新增 executor 策略**（优先级调度、deadline executor） | 继承 `Executor`，实现 execute_work（必要时覆写 start_workers/stop_workers）。等待、采集、异常捕获、计数都在基类           | astra_rcl、本模块其它文件       |
-| **新增消息类型**                                  | 新增 .proto + astra_generate_messages；生成代码提供 ADL 钩子即被自动发现，没有钩子也能被 TypeRegistry 兜住             | 本模块任何文件（无 trait、无注册表特化） |
+| **新增消息类型**                                  | 新增 .idl + astra_generate_idl_types；生成代码提供 ops 表钩子即被自动发现（D22 后没有 TypeRegistry 回退）                 | 本模块任何文件（无 trait、无注册表特化） |
 | **新增时钟源**（PTP、回放）                           | 实现 astra::clock::Clock，用 create_timer(..., clock) 传入                                        | 本模块任何文件                 |
-| **自定义类型支持**（压缩、加密、跨语言绑定）                    | 继承 astra::typesupport::TypeSupport，用 PublisherOptions/SubscriptionOptions 的 type_support 注入 | 本模块任何文件（vtable 桥按实体解析）  |
+| **自定义类型支持**（压缩、加密、跨语言绑定）                    | 继承 astra::typesupport::TypeSupportHandle，用 PublisherOptions/SubscriptionOptions 的 type_support 注入 | 本模块任何文件（vtable 桥按实体解析）  |
 | **新增后端**                                    | astra_rmw_<vendor>_cpp 插件 + ContextOptions::backend_name/library_path                       | 本模块任何文件                 |
 
 ## 7. 测试策略
@@ -517,7 +731,8 @@ transient-local（晚加入者要能取到历史）。两者都不满足时 publ
 | astra_rclcpp.timer          | G5.6                         | 10 ms 周期至少 3 次；cancel 后不再触发、reset 后恢复；SimulationClock 暂停时 0 次、推进后 1 次、再推进再 1 次；抛异常的 timer 仍在跑（exception_count ≥ 2）；period ≤ 0 / 空回调抛 RCLError                      |
 | astra_rclcpp.lifecycle      | G5.7                         | 重复 shutdown 幂等；node.reset() 后 publish 仍送达；shutdown 后 publish 抛 NOT_INITIALIZED；已关闭节点上 create_* 抛错；跨 context add_node 被拒且消息带节点名；shutdown() 让阻塞的 spin 返回             |
 | astra_rclcpp.type_support   | G2                           | 手写 ADL 钩子被检测并使用（static_assert + 运行期 type_name 比对）；无钩子的生成消息走 TypeRegistry；未知类型抛 NOT_FOUND 且消息含全名与钩子名；override 优先                                                    |
-| astra_rclcpp.logging        | §3.7                         | `%s/%d/%zu/%.2f` 渲染结果逐字符比对；记录里的 severity/file/line/线程/进程/时间戳都来自这一次调用；4096 字符参数被截断到 1023 且以 0 结尾；级别低于过滤阈值时一条记录都不产生（精确到条数）；注入 OstreamSink 后断言行文本里有 [INFO]、file:line、[logger] 与消息；流式族 ALOGI/ALOGW 与 printf 族 ASTRA_INFO 在同一个翻译单元里各自产出记录（logger 名分别是 "astra" 与节点 logger） |
+| astra_rclcpp.logging        | §3.7                         | 具名流记录里的 kind/file/line/function/logger 名/线程/进程/时间戳都来自这一次调用；六档 kind 逐条对应（Trace..Fatal）；级别低于过滤阈值时一条记录都不产生（精确到条数）；默认行是 `<时间戳> [LEVEL] message` 且不含 logger 名；打开 File Context / Function Name 后行尾分别出现 `[file:line]` 与 `[func]`；注入 OstreamSink 后断言行文本 |
+| astra_rclcpp.graph           | §3.10（节点图心跳）             | 构造后 2 s 内收到自己的心跳，name/namespace_/host/pid/后端/域逐字段一致，endpoints 恰好是该节点的 pub+sub（不含心跳自身的发布者）；把该节点从 executor 摘掉后新建 publisher，1.5 s 内出现第二个端点（证明"变化即发"，不是 tick 撞上的）；Node::shutdown() 后恰好一条 is_alive=false；ASTRA_GRAPH_DISCOVERY=0 在独立 domain（9）上 2.2 s 内收不到任何样本 |
 | astra_rclcpp.derived_node     | §3.7、G5.6                    | Node 子类能构造、std::make_shared<X>() 隐式转 Node::SharedPtr、get_logger().name() == name()；create_publisher<T>(topic, 10) 与 create_subscription<T>(topic, 10, cb) 建的 profile depth == 10 且收发正确；make_shared/QoS(10) 旧写法回归；500 ms 定时器在 astra::spin 下 2 s 内至少 3 次（并断言实际耗时 < 2000 ms） |
 | examples.readme_snippet     | G1                           | README 片段逐字编译出的可执行文件在真实后端上跑通并退出 0                                                                                                                                  |
 | examples.two_process        | G5.1（跨进程）                    | bash 驱动：先起 listener 等 READY，再起 talker；断言 listener 打印 RECEIVED speed=... 且两进程都退出 0                                                                                  |
@@ -528,15 +743,17 @@ transient-local（晚加入者要能取到历史）。两者都不满足时 publ
 示例的消息另有一份 `examples/proto/std_string.proto`（`package astra.demo.strings` → `astra::demo::strings::String`），
 只为让 ROS 2 风格示例保留 `message.set_data(...)` / `msg->data()` 的形态；它属于 examples，不在本模块里。
 
-测试消息在 `test/proto/rclcpp_test.proto`（package astra.test.rclcpp.v1，模块私有，遵循 docs/03 D9），
-经 astra_generate_messages 生成并注册；`test/proto/adl_only.proto` 故意**不**生成 Astra 元数据，只由
-测试里手写的 ADL 钩子提供 TypeSupport（这正是 astra_idl 将来生成的形状）。因此 ADL 机制在没有生成
-钩子的今天就能被验证，也不需要修改 astra_idl。
+测试消息在 `test/idl/rclcpp_test.idl`（模块 astra.test.rclcpp.v1，模块私有，遵循 docs/03 D9），
+经 `astra_generate_idl_types(TYPE_SUPPORT_BRIDGE)` 生成 C++ 结构体与 ops 表。`test/idl/adl_only.idl`
+的 `HandHooked` 只由测试里**手写**的 ADL 钩子 `astra_msg_type_support()` 提供 TypeSupportHandle（它复用
+生成的码器、只改写身份字符串，所以用例能分辨「ADL 优先」与「ops 表兜底」两条分支）；`NotRegistered`
+的钩子返回 null，就是「没有 TypeSupportHandle 的类型」那条错误路径。S6 之前这两处分别是
+`test/proto/rclcpp_test.proto` + astra_generate_messages，与故意不生成元数据的 `test/proto/adl_only.proto`。
 
 ### 7.2 「怎么证明零拷贝」（G3 三条证据的落地）
 
 1. **serialize 次数 = 0**（`IntraProcessPathNeverSerializes`）：CountingTypeSupport 装饰真实
-   TypeSupport 并计数，通过 PublisherOptions::type_support 注入发布者；样本经直投到达后断言
+   TypeSupportHandle 并计数，通过 PublisherOptions::type_support 注入发布者；样本经直投到达后断言
    serialize_calls()==0 且 deserialize_calls()==0。因为计数装饰器是**按实体**注入的（§4.1 的
    RclCallScope），这个 0 是「这个发布者一次都没序列化」，不是全局统计。
 2. **同一个对象**（`IntraProcessDeliversTheSamePointer`）：publish(shared_ptr<const T>) 后，回调收到
@@ -587,6 +804,28 @@ participant 创建失败。日志里的 55650 = 7400+250×193、56401 = 7400+250
 context 生命周期」的才自己创建。
 
 修完后：全量 71 个用例连跑 3 遍（普通树）+ ASAN 全量连跑 3 遍，全绿。
+
+### 7.5 IDL 类型的用例（S6a）
+
+`astra_rclcpp.idl_types`（`test/test_idl_types.cc` + `test/idl_status_peer.cc`，类型取
+`examples/idl/status.idl` 的 `aos::status::msg::DeviceInfo`，由 `astra_generate_idl_types(... TYPE_SUPPORT_BRIDGE)`
+编进两个可执行文件）三个用例，正好是 §3.9 第三条来源的三条证据：
+
+| 用例 | 证明什么 |
+|---|---|
+| `ProtobufAndIdlTypesCoexistInOneProcess` | 一个进程里，protobuf 类型与 IDL 类型各一条 topic 同时收发，互不干扰；`type_support_of<DeviceInfo>()` 的 `type_name` 是 IDL 全限定名、`schema_hash` 等于生成表的值、两次调用同一个对象；`create_message`/`serialize`/`deserialize` 经类型擦除接口往返（含 `MessageDeleter` 走 IDL 的 destroy）| 
+| `IdlTypeCrossesAProcessBoundary` | 另一个进程（peer 的 `--role publish`）发 `DeviceInfo`，本进程 `Subscription<DeviceInfo>` 收到且字段正确；图查询（`Context::get_topic_names_and_types()`）对该 topic 报出 `aos::status::msg::DeviceInfo` 与同一个 `schema_hash`——即 §3.11 的「业务身份」对 IDL 类型同样成立 |
+| `IdlTypeReceivesAcrossAProcessBoundary` | 反方向：本进程 `Publisher<DeviceInfo>` 发出，peer 的 `--role subscribe` 逐字段校验后 exit 0 |
+
+要点：
+
+- 两个可执行文件都**不 include 码器头**（`astra/typesupport/idl_type_support.hpp`）：它们只经由
+  `rclcpp.hpp` → `type_support_of<T>()` 的第三个分支拿到 `TypeSupportPtr`。这正是 `docs/design/astra_typesupport.md`
+  §9.10 的跨 TU 结构存在的理由。
+- peer 是本模块的测试程序（不是 examples）：交叉进程的两半都是独立 DDS participant，走真实传输。
+- 域号 60/62/63（避开 §7.4 的端口映射区间），超时 20 s；peer 发 80 帧 × 100 ms，保证晚加入的
+  reader 也能匹配上（volatile durability 只交付匹配之后的样本）。
+
 
 ## 8. 验收命令
 

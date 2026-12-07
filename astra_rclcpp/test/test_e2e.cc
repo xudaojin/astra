@@ -18,7 +18,7 @@
  * @date    2026-11-05
  *****************************************************************************/
 // End to end over the real DDS backend: two participants of one process (two
-// contexts, same domain) exchange a Protobuf message
+// contexts, same domain) exchange an IDL message
 // (docs/design/astra_rclcpp.md §7.1).
 
 #include <gtest/gtest.h>
@@ -31,7 +31,8 @@
 #include <string>
 #include <vector>
 
-#include "rclcpp_test.pb.h"
+#include "astra_test_rclcpp_v1_GearReport.hpp"
+#include "astra_test_rclcpp_v1_VehicleState.hpp"
 #include "rclcpp_test_support.hpp"
 
 namespace
@@ -52,9 +53,9 @@ namespace
     VehicleState MakeState(double speed, const std::string& frame, std::int64_t stamp)
     {
         VehicleState message;
-        message.set_speed_mps(speed);
-        message.set_frame_id(frame);
-        message.set_stamp_ns(stamp);
+        message.speed_mps = speed;
+        message.frame_id = frame;
+        message.stamp_ns = stamp;
         return message;
     }
 
@@ -98,9 +99,9 @@ namespace
         SpinFor(executor, std::chrono::milliseconds(50));
         std::lock_guard<std::mutex> lock(mutex);
         ASSERT_FALSE(received.empty());
-        EXPECT_DOUBLE_EQ(received.front().speed_mps(), 30.0);
-        EXPECT_EQ(received.front().frame_id(), "odom");
-        EXPECT_EQ(received.front().stamp_ns(), 424242);
+        EXPECT_DOUBLE_EQ(received.front().speed_mps, 30.0);
+        EXPECT_EQ(received.front().frame_id, "odom");
+        EXPECT_EQ(received.front().stamp_ns, 424242);
     }
 
     /// The topic is part of the match: another topic is never delivered.
@@ -151,7 +152,7 @@ namespace
             [&](std::shared_ptr<const VehicleState> message)
             {
                 std::lock_guard<std::mutex> lock(mutex);
-                stamps.push_back(message->stamp_ns());
+                stamps.push_back(message->stamp_ns);
             },
             options);
 

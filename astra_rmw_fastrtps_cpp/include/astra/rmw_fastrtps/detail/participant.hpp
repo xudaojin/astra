@@ -32,6 +32,7 @@
 #include "astra/rmw/qos.hpp"
 #include "astra/rmw/types.hpp"
 #include "astra/rmw_fastrtps/detail/participant_state.hpp"
+#include "astra/rmw_fastrtps/detail/schema_topic_data_type.hpp"
 
 namespace astra
 {
@@ -46,7 +47,11 @@ namespace astra
             /// The DDS participant owns its publisher, subscriber and topics; destroying it
             /// (or the backend's Shutdown()) deletes them in one call, which is what keeps
             /// the "entity outlives participant" cases safe (docs/design §4.2).
-            class FastddsParticipant final : public Participant
+            ///
+            /// TypedParticipant is the second half: a topic whose DDS type is a real IDL type
+            /// instead of the envelope (docs/design "typed topic"), reached through a
+            /// dynamic_cast because astra_rmw::Participant is frozen per its ABI rules.
+            class FastddsParticipant final : public Participant, public TypedParticipant
             {
             public:
                 explicit FastddsParticipant(std::shared_ptr<ParticipantState> state);
@@ -61,22 +66,65 @@ namespace astra
                 Result CreateSubscription(const std::string& topic, const std::string& type_name,
                                           const std::string& schema_hash, const Qos& qos, std::size_t capacity,
                                           std::unique_ptr<Subscription>* out) override;
+
+                // TypedParticipant: a topic whose DDS type is @p type instead of the envelope
+                // (docs/design "typed topic"). Same errors as the interface methods, plus
+                // kInvalidArgument when @p type carries no schema table and kAlreadyExists when the
+                // type name or the topic name is taken by another DDS type.
+                Result CreateTypedPublisher(const std::string& topic, const DdsType& type, const Qos& qos,
+                                            std::unique_ptr<Publisher>* out) override;
+                Result CreateTypedSubscription(const std::string& topic, const DdsType& type, const Qos& qos,
+                                               std::size_t capacity, std::unique_ptr<Subscription>* out) override;
                 Result CreateWaitSet(std::unique_ptr<WaitSet>* out) override;
                 Result CreateGuardCondition(std::unique_ptr<GuardCondition>* out) override;
                 Result GetTopicNamesAndTypes(std::vector<TopicNameAndType>* out) const override;
+                Result CountEndpoints(const std::string& topic, EndpointCounts* counts) const override;
+                Result GetParticipants(std::vector<ParticipantInfo>* out) const override;
+                Result GetEndpointInfo(const std::string& topic, std::vector<EndpointInfo>* out) const override;
                 const std::string& Domain() const override;
 
             private:
                 /// Reject an unusable topic identity or QoS before touching DDS.
+                ///
+                /// @p typed relaxes the schema hash requirement: a typed topic has no schema hash,
+                /// its DDS type is the identity (docs/design "typed topic").
                 static Result ValidateIdentity(const char* where, const std::string& topic,
                                                const std::string& type_name, const std::string& schema_hash,
-                                               const Qos& qos);
+                                               const Qos& qos, bool typed);
+
+                /// Publish/subscribe on one topic, envelope (@p type null) or typed. One body for
+                /// both, so the envelope path is the same code it always was.
+                Result CreatePublisherWith(const char* where, const std::string& topic, const std::string& type_name,
+                                           const std::string& schema_hash, const std::string& name_suffix,
+                                           const DdsType* type, const Qos& qos, std::unique_ptr<Publisher>* out);
+                Result CreateSubscriptionWith(const char* where, const std::string& topic,
+                                              const std::string& type_name, const std::string& schema_hash,
+                                              const std::string& name_suffix, const DdsType* type, const Qos& qos,
+                                              std::size_t capacity, std::unique_ptr<Subscription>* out);
 
                 /// Return the DDS topic for @p topic, creating it on first use. Caller holds
                 /// ParticipantState::mutex.
-                Result GetOrCreateTopicLocked(const std::string& topic, const std::string& type_name,
-                                              const std::string& schema_hash,
-                                              eprosima::fastdds::dds::Topic** out_topic);
+                ///
+                /// @param name_suffix what EncodeTopicName() appends for this path: the schema hash
+                ///        of the envelope, the type name of a typed topic.
+                /// @param dds_type_name DDS type the topic carries; the envelope type when empty.
+                Result GetOrCreateTopicLocked(const std::string& topic, const std::string& name_suffix,
+                                              const std::string& dds_type_name,
+                                              eprosima::fastdds::dds::Topic** out_topic, std::string* out_dds_name);
+
+                /// Register the SchemaTopicDataType of @p type on this participant, reusing the
+                /// instance of an earlier call. Caller holds ParticipantState::mutex.
+                ///
+                /// Errors: kInvalidArgument when @p type carries no type name or no size bound;
+                /// kAlreadyExists when the name is registered with another size bound.
+                Result EnsureSchemaTypeLocked(const DdsType& type);
+
+                /// Bring one topic name into the canonical user facing form the graph reports, so
+                /// that "vehicle/state" and "/vehicle/state" address one topic.
+                ///
+                /// Errors: kInvalidArgument when @p topic is empty or names no topic of this
+                /// wire protocol ("/", or nothing left after one leading '/').
+                static Result CanonicalTopicName(const char* where, const std::string& topic, std::string* out);
 
                 /// Register the envelope type on the DDS participant once. Caller holds the mutex.
                 Result EnsureTypeRegisteredLocked();

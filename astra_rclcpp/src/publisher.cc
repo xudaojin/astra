@@ -38,7 +38,7 @@ namespace astra
             if (!type_support_)
             {
                 throw RCLError(ASTRA_RCL_RET_INVALID_ARGUMENT,
-                               "create_publisher '" + topic + "': the message type has no TypeSupport");
+                               "create_publisher '" + topic + "': the message type has no TypeSupportHandle");
             }
             // The exclusive lock is what makes "create a publisher while the node is torn
             // down" well defined: either the creator sees a live node or it throws.
@@ -126,7 +126,7 @@ namespace astra
                                "publish '" + topic_ + "': node '" + node_->name() + "' is finished");
             }
             // The vtable astra_rcl calls back into reads this scope, so serialization goes
-            // through this publisher's own TypeSupport and not through a process-wide one.
+            // through this publisher's own TypeSupportHandle and not through a process-wide one.
             const detail::RclCallScope scope(type_support_);
             const astra_rcl_ret_t published = astra_rcl_publish(&handle_, message);
             if (published != ASTRA_RCL_RET_OK)

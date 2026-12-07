@@ -73,11 +73,11 @@ namespace
     struct SinkRecorder
     {
         std::size_t count{0};
-        int last_severity{0};
+        int last_level{0};
         std::string last_message;
     };
 
-    void RecordSink(void* user_data, int severity, const char* message)
+    void RecordSink(void* user_data, int level, const char* message)
     {
         auto* recorder = static_cast<SinkRecorder*>(user_data);
         if (recorder == nullptr)
@@ -85,7 +85,7 @@ namespace
             return;
         }
         ++recorder->count;
-        recorder->last_severity = severity;
+        recorder->last_level = level;
         recorder->last_message = message == nullptr ? std::string() : std::string(message);
     }
 
@@ -291,7 +291,7 @@ TEST_F(SchemaGuardTest, DropsForeignSchemaHashAndReportsOnce)
     EXPECT_EQ(std::uint64_t{0}, drops.version_mismatch);
 
     EXPECT_EQ(std::size_t{1}, sink_.count) << "a broken peer must not flood the log";
-    EXPECT_EQ(2, sink_.last_severity) << "the drop is a warning, not an error";
+    EXPECT_EQ(2, sink_.last_level) << "the drop is a warning, not an error";
     EXPECT_NE(std::string::npos, sink_.last_message.find(kOtherSchemaHash));
     EXPECT_NE(std::string::npos, sink_.last_message.find(kSchemaHash));
     EXPECT_NE(std::string::npos, sink_.last_message.find(kTopic));

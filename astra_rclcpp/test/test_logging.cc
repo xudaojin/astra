@@ -17,13 +17,13 @@
  * @email   xudaojin@waytous.com
  * @date    2026-11-05
  *****************************************************************************/
-// The ASTRA_* printf macros of astra_rclcpp (docs/design/astra_rclcpp.md §3.7):
-// printf rendering, the record fields a sink sees, bounded truncation, level
-// filtering, and the streaming macros of astra_logging still working next to them.
+// Logging of the C++ client layer (docs/design/astra_rclcpp.md §3.7): the only
+// user-facing interface is astra_logging's six streaming macros, exactly as a node
+// writes them. These cases pin the record fields a sink sees, the level filter, and
+// the rendered line.
 
 #include <gtest/gtest.h>
 
-#include <cstddef>
 #include <memory>
 #include <mutex>
 #include <sstream>
@@ -31,20 +31,21 @@
 #include <vector>
 
 #include "astra/logging/alog.hpp"
+#include "astra/logging/format.hpp"
+#include "astra/logging/kind.hpp"
 #include "astra/logging/logging.hpp"
 #include "astra/logging/sink.hpp"
-#include "astra/rclcpp/logging.hpp"
 
 namespace
 {
 
+    using astra::logging::Kind;
     using astra::logging::Logger;
     using astra::logging::LogRecord;
-    using astra::logging::Severity;
 
     /// Keep every record, so a test can assert on the fields a sink receives instead
     /// of on a rendered line. OstreamSink is deliberately not used here: the record
-    /// fields (severity, file, line, logger name) are the contract.
+    /// fields (kind, file, line, function, logger name) are the contract.
     class RecordingSink final : public astra::logging::Sink
     {
     public:
@@ -74,80 +75,74 @@ namespace
             astra::logging::set_async(false);
             sink_ = std::make_shared<RecordingSink>();
             astra::logging::set_sinks({sink_});
-            astra::logging::set_default_level(Severity::Warn);
-            logger_ = &astra::logging::get_logger("astra_rclcpp_test_logging");
-            logger_->set_level(Severity::Trace);
+            astra::logging::set_default_level(Kind::Warn);
+            // The macros write to the default logger, so its own override is what keeps
+            // the whole family visible while the process default stays at Warn.
+            logger_ = &astra::logging::get_logger(astra::logging::kDefaultLoggerName);
+            logger_->set_level(Kind::Trace);
+        }
+
+        void TearDown() override
+        {
+            logger_->set_level(Kind::Trace);
+            astra::logging::set_default_level(Kind::Trace);
         }
 
         std::shared_ptr<RecordingSink> sink_;
         Logger* logger_ = nullptr;
     };
 
-    TEST_F(LoggingTest, PrintfConversionsAreRendered)
+    TEST_F(LoggingTest, StreamingMacroCarriesEveryField)
     {
         const std::string text = "chatter";
         const std::size_t count = 7;
-        const int pid = 42;
         const int expected_line = __LINE__ + 1;
-        ASTRA_INFO(*logger_, "topic %s count %zu ratio %.2f pid %d", text.c_str(), count, 1.5, pid);
+        ALOGI << "topic " << text << " count " << count;
 
         const std::vector<LogRecord> records = sink_->records();
         ASSERT_EQ(records.size(), 1U);
-        EXPECT_EQ(records[0].message, "topic chatter count 7 ratio 1.50 pid 42");
-        EXPECT_EQ(records[0].severity, Severity::Info);
-        EXPECT_STREQ(records[0].logger_name, "astra_rclcpp_test_logging");
+        EXPECT_EQ(records[0].message, "topic chatter count 7");
+        EXPECT_EQ(records[0].kind, Kind::Info);
+        EXPECT_STREQ(records[0].logger_name, astra::logging::kDefaultLoggerName);
         EXPECT_NE(std::string(records[0].file).find("test_logging.cc"), std::string::npos) << records[0].file;
         EXPECT_EQ(records[0].line, expected_line);
+        // __builtin_FUNCTION() of a gtest body names the enclosing member function.
+        EXPECT_STREQ("TestBody", records[0].function);
         EXPECT_GT(records[0].stamp_ns, 0);
         EXPECT_GT(records[0].thread_id, 0);
         EXPECT_GT(records[0].process_id, 0);
     }
 
-    TEST_F(LoggingTest, EveryMacroReportsItsSeverity)
+    TEST_F(LoggingTest, EveryMacroReportsItsKind)
     {
-        ASTRA_TRACE(*logger_, "level %d", 0);
-        ASTRA_DEBUG(*logger_, "level %d", 1);
-        ASTRA_INFO(*logger_, "level %d", 2);
-        ASTRA_WARN(*logger_, "level %d", 3);
-        ASTRA_ERROR(*logger_, "level %d", 4);
-        ASTRA_FATAL(*logger_, "level %d", 5);
+        // The suffix selects the kind: one macro per kind, and nothing else to choose from.
+        ALOGT << "kind " << 0;
+        ALOGD << "kind " << 1;
+        ALOGI << "kind " << 2;
+        ALOGW << "kind " << 3;
+        ALOGE << "kind " << 4;
+        ALOGF << "kind " << 5;
 
         const std::vector<LogRecord> records = sink_->records();
         ASSERT_EQ(records.size(), 6U);
-        const std::vector<Severity> expected{Severity::Trace, Severity::Debug, Severity::Info,
-                                            Severity::Warn,  Severity::Error, Severity::Fatal};
+        const std::vector<Kind> expected{Kind::Trace, Kind::Debug, Kind::Info, Kind::Warn, Kind::Error, Kind::Fatal};
         for (std::size_t index = 0; index < records.size(); ++index)
         {
-            EXPECT_EQ(records[index].severity, expected[index]) << "record " << index;
-            EXPECT_EQ(records[index].message, "level " + std::to_string(index));
+            EXPECT_EQ(records[index].kind, expected[index]) << "record " << index;
+            EXPECT_EQ(records[index].message, "kind " + std::to_string(index));
+            EXPECT_STREQ(records[index].logger_name, astra::logging::kDefaultLoggerName);
         }
-        EXPECT_EQ(astra::logging::to_string(records[3].severity), std::string("WARN"));
-    }
-
-    TEST_F(LoggingTest, OverlongMessageIsTruncatedAndTerminated)
-    {
-        // 4096 characters plus the "huge=" prefix cannot fit the 1024-byte buffer, so
-        // the record must carry exactly 1023 characters of it: truncated, terminated,
-        // and never the tail of a partial write.
-        const std::string huge(4096, 'x');
-        ASTRA_INFO(*logger_, "huge=%s", huge.c_str());
-
-        const std::vector<LogRecord> records = sink_->records();
-        ASSERT_EQ(records.size(), 1U);
-        EXPECT_EQ(records[0].message.size(), 1023U);
-        EXPECT_EQ(records[0].message.compare(0, 5, "huge="), 0);
-        EXPECT_EQ(records[0].message.find('\0'), std::string::npos);
-        EXPECT_EQ(records[0].message.find_first_not_of('x', 5), std::string::npos);
+        EXPECT_EQ(astra::logging::to_string(records[3].kind), std::string("WARN"));
     }
 
     TEST_F(LoggingTest, LevelBelowTheFilterProducesNoRecord)
     {
-        logger_->set_level(Severity::Warn);
-        ASTRA_INFO(*logger_, "filtered %s", "out");
-        ASTRA_DEBUG(*logger_, "filtered %s", "out");
+        logger_->set_level(Kind::Warn);
+        ALOGI << "filtered out";
+        ALOGD << "filtered out";
         EXPECT_TRUE(sink_->records().empty());
 
-        ASTRA_WARN(*logger_, "kept %s", "in");
+        ALOGW << "kept in";
         const std::vector<LogRecord> records = sink_->records();
         ASSERT_EQ(records.size(), 1U);
         EXPECT_EQ(records[0].message, "kept in");
@@ -160,42 +155,37 @@ namespace
         std::ostringstream rendered;
         astra::logging::set_sinks({std::make_shared<astra::logging::OstreamSink>(rendered)});
 
-        // 默认格式不含 file:line（见 astra_logging 的 format.hpp）；这里显式改成带它们，
-        // 顺便证明"记录里确实带着 file/line，只是默认不打印"。
-        astra::logging::set_format_pattern("[{severity}] {file}:{line} [{logger}]: {message}");
-        const int expected_line = __LINE__ + 1;
-        ASTRA_INFO(*logger_, "Publish: '%s' count %d", "chatter", 3);
+        const int default_line = __LINE__ + 1;
+        ALOGI << "Publish: 'chatter'";
+        const std::string default_text = rendered.str();
+        // Timestamp [Level] [ProgressName] Message: the line ends with the message, and the
+        // logger name of the record never becomes a rendered field.
+        EXPECT_NE(default_text.find(" [INFO] "), std::string::npos) << default_text;
+        EXPECT_NE(default_text.find("] Publish: 'chatter'\n"), std::string::npos) << default_text;
+        EXPECT_EQ(default_text.find("[astra]"), std::string::npos) << default_text;
+        static_cast<void>(default_line);
 
-        const std::string line = rendered.str();
-        EXPECT_NE(line.find("[INFO]"), std::string::npos) << line;
-        EXPECT_NE(line.find("test_logging.cc:" + std::to_string(expected_line)), std::string::npos) << line;
-        EXPECT_NE(line.find("[astra_rclcpp_test_logging]"), std::string::npos) << line;
-        EXPECT_NE(line.find("Publish: 'chatter' count 3"), std::string::npos) << line;
-        EXPECT_FALSE(line.empty());
-        EXPECT_EQ(line.back(), '\n');
-        astra::logging::set_format_pattern("");
+        // File Context is an optional component, off by default and switched on here.
+        astra::logging::set_file_context_enabled(true);
+        rendered.str(std::string());
+        const int expected_line = __LINE__ + 1;
+        ALOGW << "drop";
+        const std::string file_text = rendered.str();
+        EXPECT_NE(file_text.find(" [WARN] "), std::string::npos) << file_text;
+        EXPECT_NE(file_text.find(" [test_logging.cc:" + std::to_string(expected_line) + "]"), std::string::npos)
+            << file_text;
+        astra::logging::set_file_context_enabled(false);
     }
 
-    TEST_F(LoggingTest, StreamingFamilyCoexistsWithThePrintfFamily)
+    TEST_F(LoggingTest, FunctionNameIsAnOptionalComponent)
     {
-        // ALOGI is astra_logging's streaming macro (an object-like macro that
-        // expands to a temporary stream) and ASTRA_INFO is this module's printf
-        // macro: both spellings live in one translation unit, which is exactly what a
-        // shared name would have made impossible.
-        astra::logging::set_default_level(Severity::Trace);
-        ALOGI << "stream " << 42;
-        ALOGW << "warned";
-        ASTRA_INFO(*logger_, "printf %s", "family");
-
-        const std::vector<LogRecord> records = sink_->records();
-        ASSERT_EQ(records.size(), 3U);
-        EXPECT_EQ(records[0].message, "stream 42");
-        EXPECT_EQ(records[0].severity, Severity::Info);
-        EXPECT_STREQ(records[0].logger_name, "astra");
-        EXPECT_EQ(records[1].severity, Severity::Warn);
-        EXPECT_STREQ(records[1].logger_name, "astra");
-        EXPECT_EQ(records[2].message, "printf family");
-        EXPECT_STREQ(records[2].logger_name, "astra_rclcpp_test_logging");
+        std::ostringstream rendered;
+        astra::logging::set_sinks({std::make_shared<astra::logging::OstreamSink>(rendered)});
+        astra::logging::set_function_name_enabled(true);
+        ALOGE << "boom";
+        const std::string line = rendered.str();
+        EXPECT_NE(line.find(" [TestBody]"), std::string::npos) << line;
+        astra::logging::set_function_name_enabled(false);
     }
 
 } // namespace

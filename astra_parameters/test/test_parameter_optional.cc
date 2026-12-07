@@ -31,7 +31,7 @@
 
 #include "astra/rclcpp/rclcpp.hpp"
 #include "parameter_dds_support.hpp"
-#include "parameter_test.pb.h"
+#include "astra_test_parameters_v1_Probe.hpp"
 
 namespace
 {
@@ -63,8 +63,8 @@ namespace
         executor.add_node(listener);
 
         Probe message;
-        message.set_text("no parameter server in this process");
-        message.set_sequence(1);
+        message.text = "no parameter server in this process";
+        message.sequence_number = 1;
         const auto deadline = std::chrono::steady_clock::now() + astra_parameters_test::kTransportBudget;
         while (std::chrono::steady_clock::now() < deadline && received.load() == 0)
         {

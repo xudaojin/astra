@@ -79,6 +79,44 @@ namespace astra
                 return Result::Ok();
             }
 
+            Result DecodeTopicName(const std::string& dds_name, std::string* out)
+            {
+                if (out == nullptr)
+                {
+                    return LocalFailure(ErrorCode::kInvalidArgument, "DecodeTopicName", "the output string is null");
+                }
+
+                const std::string prefix(kDdsTopicNamePrefix);
+                if (dds_name.size() <= prefix.size() || dds_name.compare(0, prefix.size(), prefix) != 0)
+                {
+                    return LocalFailure(ErrorCode::kInvalidArgument, "DecodeTopicName",
+                                        "topic '" + dds_name + "' is not inside the '" + prefix + "' namespace");
+                }
+
+                // Every "__" opens a new segment again, and the leading '/' is restored: the
+                // canonical user facing form (see the header for what cannot be recovered).
+                std::string user_topic;
+                user_topic.reserve(dds_name.size() - prefix.size());
+                user_topic.push_back('/');
+                for (std::size_t index = prefix.size(); index < dds_name.size(); ++index)
+                {
+                    if (dds_name[index] == '_' && index + 1 < dds_name.size() && dds_name[index + 1] == '_')
+                    {
+                        user_topic.push_back('/');
+                        ++index;
+                        continue;
+                    }
+                    user_topic.push_back(dds_name[index]);
+                }
+                if (user_topic.size() <= 1)
+                {
+                    return LocalFailure(ErrorCode::kInvalidArgument, "DecodeTopicName",
+                                        "topic '" + dds_name + "' has no segment left after decoding");
+                }
+                *out = std::move(user_topic);
+                return Result::Ok();
+            }
+
         } // namespace fastrtps
     } // namespace rmw
 } // namespace astra

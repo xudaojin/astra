@@ -56,7 +56,7 @@ astra_rmw/
 `eprosima::fastdds::dds::DataWriter*`  
 这些只能存在于 DDS Backend 内部。
 
-## 4. 当前实现（ABI v1，已冻结）
+## 4. 当前实现（ABI v2，已冻结）
 
 上面 §3 是模块设计初稿的提议；**实际交付的接口见 `docs/design/astra_rmw.md` §3**，
 文件名与服务/client 的范围以那份文档为准。与 §3 初稿的差异：
@@ -65,7 +65,7 @@ astra_rmw/
 |--------------------------------------------------------------|-----------------------------------------------------------------------------------------------------------------|---------------------------------------------------------------------------------------------------------------------|
 | `subscriber.hpp`                                             | `subscription.hpp`                                                                                              | 与 `rmw`/`rcl` 的既有术语一致；类型名 `Subscription`                                                                            |
 | `backend_factory.hpp`                                        | `backend_registry.hpp`                                                                                          | 后端是**插件**：注册表 + dlopen + ABI 校验，而不只是一个工厂函数                                                                          |
-| `service.hpp` / `client.hpp` / `event.hpp` / `discovery.hpp` | 未提供                                                                                                             | v1 只冻结 pub/sub；发现由 `Participant::GetTopicNamesAndTypes()` 承担，service/client 留给下一个 ABI 版本（`docs/02` §3 已预留 topic 命名） |
+| `service.hpp` / `client.hpp` / `event.hpp` / `discovery.hpp` | 未提供                                                                                                             | v1 只冻结 pub/sub；图查询由 `Participant` 的四个查询承担（`GetTopicNamesAndTypes`/`CountEndpoints`/`GetParticipants`/`GetEndpointInfo`，ABI 2），service/client 留给下一个 ABI 版本（`docs/02` §3 已预留 topic 命名） |
 | `src/`                                                       | `src/` + `test/` + `include/astra/rmw/dds/wire_message.idl` + `testing/backend_contract.hpp`（在 include/ 之外，不安装） | 线协议信封的唯一副本，以及"所有后端都必须通过"的契约套件                                                                                       |
 
 新增一个 DDS 后端**不需要修改本模块任何代码**：实现 `astra::rmw::Backend` 及其实体、导出三个插件符号、

@@ -31,13 +31,13 @@
 #include "astra/rcl/publisher.hpp"
 #include "astra/rcl/subscription.hpp"
 
-#include "protobuf_type_support.hpp"
+#include "idl_type_support.hpp"
 #include "rcl_test_support.hpp"
 
 namespace
 {
 
-    using astra_rcl_test::kCycloneBackendPath;
+    using astra_rcl_test::kDefaultBackendPath;
     using astra_rcl_test::kVehicleStateSchemaHash;
     using astra_rcl_test::kVehicleStateTypeName;
     using astra_rcl_test::LastError;
@@ -56,7 +56,7 @@ namespace
         {
             type_support_ = astra_rcl_test::Make<VehicleState>(kVehicleStateTypeName, kVehicleStateSchemaHash);
             const astra_rcl_init_options_t options =
-                OptionsFor(ASTRA_RCL_DEFAULT_BACKEND_NAME, kCycloneBackendPath, kTestDomain);
+                OptionsFor(ASTRA_RCL_DEFAULT_BACKEND_NAME, kDefaultBackendPath, kTestDomain);
             ASSERT_EQ(ASTRA_RCL_RET_OK, astra_rcl_init_context(&context_, &options)) << LastError();
             ASSERT_EQ(ASTRA_RCL_RET_OK, astra_rcl_node_init(&node_, "end_to_end", "/rcl", &context_)) << LastError();
         }
@@ -132,9 +132,9 @@ namespace
 
 } // namespace
 
-// Acceptance criterion 2: a real round trip through Cyclone DDS with a real
-// Protobuf message, field by field.
-TEST_F(CycloneEndToEndTest, PublishesAndTakesAProtobufMessage)
+// Acceptance criterion 2: a real round trip through Cyclone DDS with a real IDL
+// message, field by field.
+TEST_F(CycloneEndToEndTest, PublishesAndTakesAnIdlMessage)
 {
     astra_rcl_publisher_t& publisher = AddPublisher("/rcl/round_trip", nullptr);
     ASSERT_NE(nullptr, publisher.impl);
@@ -142,29 +142,26 @@ TEST_F(CycloneEndToEndTest, PublishesAndTakesAProtobufMessage)
     ASSERT_NE(nullptr, subscription.impl);
 
     VehicleState outgoing;
-    outgoing.set_vehicle_id("astra-rcl-e2e");
-    outgoing.set_speed_mps(3.25);
-    outgoing.set_stamp_ns(1700000000123456789LL);
-    outgoing.add_wheel_speeds(1.5);
-    outgoing.add_wheel_speeds(2.5);
-    outgoing.add_wheel_speeds(3.5);
+    outgoing.vehicle_id = "astra-rcl-e2e";
+    outgoing.speed_mps = 3.25;
+    outgoing.stamp_ns = 1700000000123456789LL;
+    outgoing.wheel_speeds.push_back(1.5);
+    outgoing.wheel_speeds.push_back(2.5);
+    outgoing.wheel_speeds.push_back(3.5);
     // Adjacent literals keep the two hex escapes from swallowing the next character;
     // the payload is 9 bytes and includes a NUL.
-    const std::string binary_payload("\x00\x01"
-                                     "binary"
-                                     "\xff",
-                                     9);
-    outgoing.set_payload(binary_payload);
+    const std::vector<std::uint8_t> binary_payload{0x00U, 0x01U, 'b', 'i', 'n', 'a', 'r', 'y', 0xFFU};
+    outgoing.payload = binary_payload;
 
     VehicleState received;
     ASSERT_TRUE(PublishUntilTaken(&publisher, &subscription, outgoing, &received));
-    EXPECT_EQ("astra-rcl-e2e", received.vehicle_id());
-    EXPECT_DOUBLE_EQ(3.25, received.speed_mps());
-    EXPECT_EQ(1700000000123456789LL, received.stamp_ns());
-    ASSERT_EQ(3, received.wheel_speeds_size());
-    EXPECT_DOUBLE_EQ(1.5, received.wheel_speeds(0));
-    EXPECT_DOUBLE_EQ(3.5, received.wheel_speeds(2));
-    EXPECT_EQ(outgoing.payload(), received.payload());
+    EXPECT_EQ("astra-rcl-e2e", received.vehicle_id);
+    EXPECT_DOUBLE_EQ(3.25, received.speed_mps);
+    EXPECT_EQ(1700000000123456789LL, received.stamp_ns);
+    ASSERT_EQ(3, received.wheel_speeds.size());
+    EXPECT_DOUBLE_EQ(1.5, received.wheel_speeds[0]);
+    EXPECT_DOUBLE_EQ(3.5, received.wheel_speeds[2]);
+    EXPECT_EQ(outgoing.payload, received.payload);
 }
 
 // A QoS difference must reach the backend instead of being defaulted away.
@@ -187,12 +184,12 @@ TEST_F(CycloneEndToEndTest, RequestedReliabilityReachesTheBackend)
     ASSERT_NE(nullptr, requesting_best_effort.impl);
 
     VehicleState outgoing;
-    outgoing.set_vehicle_id("qos");
+    outgoing.vehicle_id = "qos";
 
     VehicleState received;
     ASSERT_TRUE(PublishUntilTaken(&publisher, &requesting_best_effort, outgoing, &received))
         << "the best-effort reader must receive from the best-effort writer";
-    EXPECT_EQ("qos", received.vehicle_id());
+    EXPECT_EQ("qos", received.vehicle_id);
 
     bool taken = true;
     EXPECT_EQ(ASTRA_RCL_RET_OK, astra_rcl_take(&requesting_reliable, &received, &taken)) << LastError();
@@ -250,8 +247,8 @@ TEST_F(CycloneEndToEndTest, HistoryDepthIsAcceptedAndTheEntityStillWorks)
     astra_rcl_publisher_t& publisher = AddPublisher("/rcl/history", &qos);
     astra_rcl_subscription_t& subscription = AddSubscription("/rcl/history", &qos);
     VehicleState outgoing;
-    outgoing.set_vehicle_id("depth");
+    outgoing.vehicle_id = "depth";
     VehicleState received;
     EXPECT_TRUE(PublishUntilTaken(&publisher, &subscription, outgoing, &received));
-    EXPECT_EQ("depth", received.vehicle_id());
+    EXPECT_EQ("depth", received.vehicle_id);
 }

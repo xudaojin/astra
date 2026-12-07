@@ -32,6 +32,7 @@
 #include "astra/rmw/types.hpp"
 #include "astra/rmw_cyclonedds/detail/dds_error.hpp"
 #include "astra/rmw_cyclonedds/detail/participant_state.hpp"
+#include "astra/rmw_cyclonedds/detail/typed_codec.hpp"
 #include "astra/rmw_cyclonedds/detail/wire_codec.hpp"
 
 namespace astra
@@ -41,9 +42,11 @@ namespace astra
         namespace cyclonedds
         {
 
-            CyclonePublisher::CyclonePublisher(std::shared_ptr<ParticipantState> state, std::string topic, Qos qos,
-                                               dds_entity_t writer) :
-                state_(std::move(state)), topic_(std::move(topic)), qos_(qos), writer_(writer)
+            CyclonePublisher::CyclonePublisher(std::shared_ptr<ParticipantState> state, std::string topic,
+                                               std::string type_name, Qos qos, dds_entity_t writer,
+                                               std::unique_ptr<TypedCodec> codec) :
+                state_(std::move(state)), topic_(std::move(topic)), type_name_(std::move(type_name)), qos_(qos),
+                writer_(writer), codec_(std::move(codec))
             {
             }
 
@@ -59,14 +62,28 @@ namespace astra
 
             Result CyclonePublisher::Publish(const SerializedMessage& message)
             {
-                // The identity is written into the envelope, so an empty one would produce a
-                // sample no subscriber can accept (docs/02-wire-protocol.md §2). A non-empty
-                // identity that differs from the publisher's own is deliberately allowed: the
-                // mismatch defence belongs to the receiver (contract case d).
-                if (message.type_name.empty() || message.schema_hash.empty())
+                if (codec_ == nullptr)
                 {
+                    // The identity is written into the envelope, so an empty one would produce
+                    // a sample no subscriber can accept (docs/02-wire-protocol.md §2). A
+                    // non-empty identity that differs from the publisher's own is deliberately
+                    // allowed: the mismatch defence belongs to the receiver (contract case d).
+                    if (message.type_name.empty() || message.schema_hash.empty())
+                    {
+                        return LocalFailure(ErrorCode::kInvalidArgument, "Publisher::Publish",
+                                            "type_name and schema_hash must not be empty");
+                    }
+                }
+                else if (message.type_name != type_name_)
+                {
+                    // A typed topic carries one DDS type and nothing else names it, so a
+                    // sample of another type cannot be expressed on the wire at all: the
+                    // substitute identity of the envelope does not exist here. The schema hash
+                    // is not compared -- an IDL type has none, type matching is DDS's job.
+                    // (docs/design/astra_rmw_cyclonedds_cpp.md "typed topic")
                     return LocalFailure(ErrorCode::kInvalidArgument, "Publisher::Publish",
-                                        "type_name and schema_hash must not be empty");
+                                        "the sample names type '" + message.type_name + "' where the topic carries '" +
+                                            type_name_ + "'");
                 }
 
                 std::lock_guard<std::mutex> lock(state_->mutex);
@@ -80,6 +97,35 @@ namespace astra
                     // Manual-by-topic means the writer is the only one asserting its liveliness;
                     // a publish is exactly the moment the lease must be refreshed.
                     static_cast<void>(dds_assert_liveliness(writer_));
+                }
+
+                if (codec_ != nullptr)
+                {
+                    // Typed topic: the payload is the XCDR1 encoding of the user type
+                    // (astra::typesupport::TypeSupport<T>::Serialize), and the C sample of the
+                    // DDS type is built from it. The sample stays valid for the call and is
+                    // released right after, so dds_write() never sees memory that is already
+                    // gone.
+                    void* sample = codec_->AllocateSample();
+                    if (sample == nullptr)
+                    {
+                        return LocalFailure(ErrorCode::kBackendFailure, "Publisher::Publish",
+                                            "allocating the DDS sample of '" + type_name_ + "' failed");
+                    }
+                    std::string detail;
+                    if (!codec_->ReadSample(message.payload, sample, &detail))
+                    {
+                        codec_->FreeSample(sample);
+                        return LocalFailure(ErrorCode::kSerializeFailed, "Publisher::Publish",
+                                            "the payload is not XCDR1 of '" + type_name_ + "': " + detail);
+                    }
+                    const dds_return_t written = dds_write(writer_, sample);
+                    codec_->FreeSample(sample);
+                    if (written < 0)
+                    {
+                        return DdsFailure(written, "dds_write");
+                    }
+                    return Result::Ok();
                 }
 
                 astra_dds_WireMessage* wire = nullptr;

@@ -49,7 +49,8 @@ namespace astra_components_test
     {
         astra::rclcpp::ContextOptions options;
         options.backend_name = ASTRA_RCL_DEFAULT_BACKEND_NAME;
-        options.backend_library_path = kCycloneBackendPath;
+        // No explicit library path: the loader resolves the backend by name.
+        // Pinning the Cyclone plugin here would fight the default (docs/03 D20).
         options.domain_id = kDomain;
 
         std::string last_error;

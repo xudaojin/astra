@@ -139,6 +139,11 @@ namespace astra
                         continue;
                     }
                     state->alive = false;
+                    if (state->graph)
+                    {
+                        // Builtin readers are children of the participant: release them before it.
+                        state->graph->ReleaseLocked();
+                    }
                     if (state->participant == DDS_ENTITY_NIL)
                     {
                         continue;

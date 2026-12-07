@@ -39,6 +39,7 @@
 #include "astra/rcl/guard_condition.hpp"
 #include "astra/rcl/node.hpp"
 #include "astra/rcl/publisher.hpp"
+#include "astra/rcl/sample.hpp"
 #include "astra/rcl/subscription.hpp"
 #include "astra/rcl/timer.hpp"
 #include "astra/rcl/type_support.hpp"
@@ -292,7 +293,8 @@ namespace astra
         /// @p user_data is the `const std::string*` that BackendSupply keeps alive for the
         /// process lifetime (the backend name), so a shut-down context cannot leave a
         /// dangling sink behind.
-        void ForwardBackendLog(void* user_data, int severity, const char* message) noexcept;
+        /// @p level is the backend's own 0..3 scale, mapped onto astra_logging kinds here.
+        void ForwardBackendLog(void* user_data, int level, const char* message) noexcept;
 
         /// The context: the backend hold plus the one participant of this context.
         class ContextState : public RefCounted
@@ -366,6 +368,10 @@ namespace astra
             ~PublisherState() override;
 
             astra_rcl_ret_t Publish(const void* message);
+
+            /// Publish bytes that are already serialized (astra_rcl_publish_serialized).
+            astra_rcl_ret_t PublishSerialized(const void* bytes, std::size_t size);
+
             astra_rcl_ret_t Close() override;
             const char* topic_name() const noexcept { return topic_.c_str(); }
 
@@ -374,6 +380,12 @@ namespace astra
             std::size_t matched_subscriptions() const;
 
         private:
+            /// Stamp @p bytes with this publisher's type identity and hand them to the
+            /// backend. The caller holds mutex_ and has checked that publisher_ is live;
+            /// this is the one place both publish paths share, so the envelope, the
+            /// sequence number and the stamp cannot drift between them.
+            astra_rcl_ret_t Deliver(const std::uint8_t* bytes, std::size_t size, const char* where);
+
             mutable std::mutex mutex_;
             NodeState* node_;
             std::unique_ptr<rmw::Publisher> publisher_;
@@ -392,6 +404,11 @@ namespace astra
             ~SubscriptionState() override;
 
             astra_rcl_ret_t Take(void* message, bool* taken);
+
+            /// Take one sample without deserializing it (astra/rcl/sample.hpp), so a
+            /// caller that has no message type still sees the envelope and the payload.
+            astra_rcl_ret_t TakeSerialized(astra_rcl_sample_t* sample, bool* taken);
+
             astra_rcl_ret_t Close() override;
             const char* topic_name() const noexcept { return topic_.c_str(); }
 
@@ -403,6 +420,10 @@ namespace astra
             rmw::Participant* participant() noexcept;
 
         private:
+            /// One guarded take: wait for the backend, then apply the rcl half of the type
+            /// guard. @p incoming is filled only when *@p taken is true.
+            astra_rcl_ret_t TakeEnvelope(rmw::SerializedMessage* incoming, bool* taken);
+
             mutable std::mutex mutex_;
             NodeState* node_;
             std::unique_ptr<rmw::Subscription> subscription_;
