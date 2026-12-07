@@ -18,7 +18,7 @@ struct SensorSample {
   double value;
   string sensor_id;
   // NOT named "sequence": IDL keywords are case insensitive and "sequence" is one
-  // (docs/07 section 4.1), the same cost the demo already paid for String -> StringData.
+  // (docs/07 section 4.1), use the escape instead: _Sequence keeps the ROS 2 name.
   unsigned long sequence_number;   // uint32
 };
 

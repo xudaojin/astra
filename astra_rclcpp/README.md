@@ -203,7 +203,7 @@ cd build-rclcpp && ctest --output-on-failure
 | `create_publisher<T>("topic", 10)`         | `create_publisher<T>("topic", 10)`                             | 同名同参；depth 版本内部转成 `QoS(10)`                              |
 | `create_subscription<T>("t", 10, cb)`      | `create_subscription<T>("t", 10, cb)`                          | 回调收 `std::shared_ptr<const T>` 或 `const T&`                  |
 | `create_wall_timer(500ms, cb)`             | `create_wall_timer(std::chrono::milliseconds(500), cb)`        | 周期是 `std::chrono::nanoseconds`                              |
-| `std_msgs::msg::String::ConstSharedPtr`    | `std::shared_ptr<const astra::demo::strings::StringData>`      | 消息类型由自己的 .idl 生成；`String` 撞 IDL 关键字因此叫 `StringData`，且没有 `::ConstSharedPtr` 别名 |
+| `std_msgs::msg::String::ConstSharedPtr`    | `std::shared_ptr<const astra::demo::strings::String>`      | 消息类型由自己的 .idl 生成；`String` 撞 IDL 关键字因此叫 `_String`（生成的类型名是 `String`），且没有 `::ConstSharedPtr` 别名 |
 | `message.data = "..."`                     | `message.data = "..."`                                         | IDL 类型是公开成员结构体（docs/08 §3）：没有 setter/getter                  |
 
 三处不机械等价的地方：

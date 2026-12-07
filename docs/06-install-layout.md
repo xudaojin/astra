@@ -181,3 +181,24 @@ eval "$(register-python-argcomplete astra)"
 把 `astra` 注册成 argcomplete 命令（ROS 2 的 `ros2` 就是这么用的）；实现是 `astra` 里
 `try/except ImportError` 的钩子，补全调用的是**同一份** completer 函数。setup 脚本**不**自动执行它：
 两条注册路径同时生效会互相覆盖，而且 `argcomplete` 不是安装前缀的依赖。
+
+## 6. 类型注册表（消息包）
+
+解码不需要链接用户的类型：每个消息包把自己的 schema 装进前缀，一个包一个目录
+（契约见 `docs/09-type-registry.md` §2）：
+
+    <prefix>/share/astra/types/
+    ├── astra_builtin_interfaces/          # astra-builtin-interfaces.deb 的两个类型
+    │   ├── index.json
+    │   └── builtin_interfaces/astra_builtin_interfaces_msg_{Duration,Time}.json
+    ├── astra_std_msgs/                    # astra-std-msgs.deb 的 30 个类型（+ Header 用到的 2 个 builtin）
+    │   ├── index.json
+    │   └── std_msgs/astra_std_msgs_msg_*.json
+    └── astra_examples/                    # examples 的演示类型
+
+工具（`astra topic echo`、`astra_rclpy`）扫描 `types/*/index.json` 并**合并** `types` 映射，
+所以装几个包就有几个包的 schema，互不覆盖。**公共消息包也按包安装注册表**：`astra_builtin_interfaces`、
+`astra_std_msgs`（以及将来的 `geometry_msgs`、`sensor_msgs` 一类）与 examples 用的是同一条规则、
+同一个生成器调用，只是 `PACKAGE`（以及把自己写进去的 `REGISTRY_COMPONENT`）不同
+（`docs/design/astra_std_msgs.md` §5）。
+

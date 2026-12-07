@@ -67,6 +67,8 @@ MODULE_DIRS = [
     "astra_parameters",
     "astra_components",
     "astra_tools",
+    "astra_builtin_interfaces",
+    "astra_std_msgs",
     "examples",
 ]
 
@@ -81,6 +83,12 @@ MAINTAINER = "xudaojin <xudaojin@waytous.com>"
 # astra package cannot be derived from the ELF files. Package names use dashes.
 RUNTIME_DEPENDS = {
     "astra_tools": ["astra-rclpy"],
+    # A message package whose generated headers include another message package's generated
+    # headers: the std_msgs library compiles its own copy of the imported builtin types, so
+    # libastra_std_msgs.so carries no DT_NEEDED on libastra_builtin_interfaces.so, yet a
+    # consumer that compiles astra_std_msgs_msg_Header.hpp needs
+    # astra_builtin_interfaces_msg_Time.hpp to be installed.
+    "astra_std_msgs": ["astra-builtin-interfaces"],
 }
 # No package needs an external -dev package any more: the protobuf entries
 # (libprotobuf-dev, protobuf-compiler) went away with the protobuf path itself
@@ -105,6 +113,8 @@ DESCRIPTIONS = {
     "astra_parameters": "Node parameter system: declare/get/set, on-set callbacks, events, YAML subset",
     "astra_components": "Component system: registry, dynamic loading, lifecycle, container",
     "astra_tools": "Command line and diagnostics tools",
+    "astra_builtin_interfaces": "Message package: builtin_interfaces/msg Duration and Time (ROS 2 counterpart)",
+    "astra_std_msgs": "Message package: the 30 std_msgs/msg messages (ROS 2 counterpart, ten renamed)",
     "examples": "Astra example nodes (publisher/subscriber, README snippet, external consumer)",
 }
 

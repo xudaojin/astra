@@ -76,8 +76,17 @@ namespace astra
             ///
             /// <idl stem> and "idl_file" are the owner input of a type, i.e. the .idl
             /// whose <stem>_types.cc carries the descriptor -- the same grouping the
-            /// schema tables use, so a type first pulled in through #include lands in the
-            /// directory of the input that generated it.
+            /// schema tables use.
+            ///
+            /// The registry is cut along the *declaration*: only a type declared in one of
+            /// the input .idl files of this run appears in index.json and in
+            /// types/<stem>/. A type that is merely imported (#include) is described by the
+            /// registry of the package that declares it, and a consumer merges the
+            /// registries of the packages it has installed
+            /// (docs/09-type-registry.md §2). The C++ headers, the schema tables and the
+            /// descriptors are NOT cut: an imported type keeps being generated from the
+            /// input that pulled it in, so a cross package member compiles and trips the
+            /// same codec.
             ///
             /// The output is deterministic: one JSON object per line, fields in
             /// declaration order, index entries sorted by type name.

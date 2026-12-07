@@ -37,7 +37,6 @@ import argparse
 import json
 import os
 import sys
-import time
 
 import astra_rclpy as astra
 
@@ -163,27 +162,27 @@ def _path(options):
 
 
 def _command_start(options):
+    """Start the daemon and wait for it: the waiting and the racing are daemon.py's.
+
+    This command may be run twice at once -- two terminals, a script and a tab -- and it
+    must not leave two daemons over one socket, so it does not spawn anything itself: the
+    lock of the socket decides who spawns and everybody else waits for that daemon
+    (docs/design/astra_tools.md section 3.8.4).
+    """
     path = _path(options)
-    document = daemon.probe(path)
-    if document is not None:
-        return _report_started(options, document, path, already=True)
-    daemon.start_daemon(options.domain_id, daemon.backend_option(options),
-                        cache_ms=options.cache_ms, quiet=True, restart=True)
-    deadline = time.monotonic() + daemon.START_TIMEOUT_MS / 1000.0
-    while time.monotonic() < deadline:
-        document = daemon.probe(path)
-        if document is not None:
-            return _report_started(options, document, path, already=False)
-        time.sleep(0.02)
-    sys.stderr.write("%s: the daemon of domain %d did not answer within %d ms; its log is %s\n"
-                     % (_PROGRAM, options.domain_id, daemon.START_TIMEOUT_MS,
-                        daemon.log_path(path)))
-    if options.json:
-        sys.stdout.write(json.dumps({"running": False,
-                                     "socket": path,
-                                     "domain_id": options.domain_id,
-                                     "backend": daemon.backend_name(options)}) + "\n")
-    return EXIT_RUNTIME
+    try:
+        document, already = daemon.start_and_wait(
+            options.domain_id, daemon.backend_option(options),
+            cache_ms=options.cache_ms, timeout_ms=daemon.START_TIMEOUT_MS)
+    except daemon.DaemonError as failure:
+        sys.stderr.write("%s: %s\n" % (_PROGRAM, failure))
+        if options.json:
+            sys.stdout.write(json.dumps({"running": False,
+                                         "socket": path,
+                                         "domain_id": options.domain_id,
+                                         "backend": daemon.backend_name(options)}) + "\n")
+        return EXIT_RUNTIME
+    return _report_started(options, document, path, already=already)
 
 
 def _report_started(options, document, path, already):

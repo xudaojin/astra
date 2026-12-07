@@ -1097,7 +1097,9 @@ namespace astra
 
                 // A type belongs to the .idl that declares it; a type that only comes in
                 // through #include and has no input of its own goes to the first input that
-                // pulled it in, so every type is defined exactly once.
+                // pulled it in, so every type is defined exactly once. The same lookup says
+                // whether this run declares the type at all, which is the boundary of the
+                // registry projection (docs/09-type-registry.md §2).
                 std::map<std::string, std::size_t> owner_by_path;
                 for (std::size_t index = 0; index < result.inputs.size(); ++index)
                 {
@@ -1109,6 +1111,7 @@ namespace astra
                     if (found != owner_by_path.end())
                     {
                         type.owner = found->second;
+                        type.declared_in_input = true;
                     }
                 }
                 return result;

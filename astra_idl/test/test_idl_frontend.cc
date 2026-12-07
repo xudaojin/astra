@@ -147,10 +147,12 @@ TEST(IdlFrontend, GeneratesAnIncludedTypeWhenNoInputDeclaresIt)
     ASSERT_FALSE(directory.path().empty());
     const astra_idl_test::CommandResult result = run_generator({"probe_main.idl"}, directory.file("out"));
     ASSERT_EQ(result.exit_code, 0) << result.error;
-    // Two headers, one schema table and its bridge, both registry files below
-    // types/probe_main (the including file owns the descriptor of the included type) and
-    // the index.
-    EXPECT_NE(result.output.find("astra_idl_gen: 7 file(s) written for 2 type(s)"), std::string::npos)
+    // Two headers, one schema table and its bridge, the registry file of the declared
+    // Payload below types/probe_main and the index. Header has no registry file here: the
+    // including file owns its descriptor (that is why the descriptor is still generated)
+    // but not its declaration, and the registry of a package describes what it declares
+    // (docs/09-type-registry.md §2).
+    EXPECT_NE(result.output.find("astra_idl_gen: 6 file(s) written for 2 type(s)"), std::string::npos)
         << result.output;
     std::string main_table;
     ASSERT_TRUE(astra_idl_test::read_file(directory.file("out") + "/probe_main_types.cc", &main_table));

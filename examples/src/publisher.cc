@@ -38,7 +38,7 @@
 #include <string>
 
 // IDL 生成的类型头：一个类型一个头，文件名是全限定名的 :: 换成 _ 后的结果。
-#include "astra_demo_strings_StringData.hpp"
+#include "astra_demo_strings_String.hpp"
 #include "astra/logging/logging.hpp"
 
 namespace
@@ -64,7 +64,7 @@ public:
     explicit PublisherNode(std::size_t limit = 0) : Node("publisher_node"), count_(0), limit_(limit)
     {
         // 队列长度 10
-        publisher_ = this->create_publisher<astra::demo::strings::StringData>("chatter", 10);
+        publisher_ = this->create_publisher<astra::demo::strings::String>("chatter", 10);
 
         // 每 100 ms 发布一次（10 Hz）
         timer_ = this->create_wall_timer(std::chrono::milliseconds(100), std::bind(&PublisherNode::TimerCallback, this));
@@ -76,7 +76,7 @@ private:
     void TimerCallback()
     {
         // IDL 生成的类型是公开成员结构体（docs/08 §3）：直接赋值，没有 set_data()。
-        auto message = astra::demo::strings::StringData();
+        auto message = astra::demo::strings::String();
         message.data = "Hello, ASTRA! message #" + std::to_string(count_++);
         ALOGI << "Publishing: '" << message.data << "'";
         publisher_->publish(message);
@@ -89,7 +89,7 @@ private:
         }
     }
 
-    astra::Publisher<astra::demo::strings::StringData>::SharedPtr publisher_;
+    astra::Publisher<astra::demo::strings::String>::SharedPtr publisher_;
     astra::Timer::SharedPtr timer_;
     std::size_t count_;
     std::size_t limit_;

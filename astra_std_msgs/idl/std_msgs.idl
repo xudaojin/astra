@@ -1,0 +1,233 @@
+// Copyright 2026 The Waytous Authors. All Rights Reserved.
+// Licensed under the Apache License, Version 2.0 (see the C/C++ headers in this
+// repository for the full text).
+//
+// astra_std_msgs/msg: the 30 messages of ROS 2 `std_msgs/msg` (the Jazzy package has
+// 30, see docs/design/astra_std_msgs.md section 2), field for field the machine
+// generated .idl files of that package.
+//
+// Three things differ from the ROS 2 generated .idl files, and only these three:
+//
+//   * the module is named `astra_std_msgs` (and the imported base package
+//     `astra_builtin_interfaces`), so the DDS type names are the Astra ones;
+//   * ten structs are written with the standard IDL identifier escape, because OMG IDL
+//     identifiers are case insensitive: a struct named String would be the built-in
+//     `string`. The escape is a leading underscore (_String, _Char, _Int8 ... _UInt64);
+//     both idlc and astra_idl_gen strip it, so the emitted C++ type and the DDS type
+//     name stay exactly the ROS 2 ones (astra_std_msgs::msg::String, ...).
+//     docs/design/astra_std_msgs.md section 2.1 has the table.
+//   * every struct carries `@appendable`, the IDL-first default of this tree
+//     (docs/07-idl-first-roadmap.md section 5).
+//
+// No other struct name, member name, member order or member type differs. The ROS 2
+// package keeps one .idl per message and every `*MultiArray` includes
+// `MultiArrayLayout.idl`, which includes `MultiArrayDimension.idl`; here the 30
+// structs live in one file, so those two dependencies are intra-file references (which
+// is why MultiArrayDimension and MultiArrayLayout are declared first: a member type has
+// to be declared before it is used, and ROS 2 gets the same ordering out of its include
+// graph). The one dependency that leaves the package is the `Time` of `Header`, and it is
+// a plain #include by file name: the CMakeLists of this package names
+// astra_builtin_interfaces in IDL_DEPENDS, so its .idl directory joins the -I list of the
+// generator and of idlc (cmake/astra_generate_idl_types.cmake). No path of a build machine
+// appears in this file, and no copy of the imported type lives in this package.
+
+#include "builtin_interfaces.idl"
+
+// Types whose ROS 2 name equals an IDL builtin type are written with the standard
+// identifier escape (a leading underscore): _String, _Char, _Int8 ... _UInt64.
+// OMG IDL identifiers are case-insensitive, so a struct named String would collide with
+// the builtin string; the escape keeps the *emitted* name exactly the ROS 2 one
+// (astra_std_msgs::msg::String) and both idlc and astra_idl_gen strip the underscore.
+// docs/design/astra_std_msgs.md has the mapping table.
+module astra_std_msgs {
+module msg {
+
+// One dimension of a multi array: the label of the dimension, its size in type units
+// and its stride from the outermost dimension inwards.
+@appendable
+struct MultiArrayDimension {
+  string label;
+  uint32 size;
+  uint32 stride;
+};
+
+// The layout of a generic multi-dimensional array: dimensions outermost first plus the
+// offset of the first element inside the data sequence.
+@appendable
+struct MultiArrayLayout {
+  sequence<MultiArrayDimension> dim;
+  uint32 data_offset;
+};
+
+@appendable
+struct Bool {
+  boolean data;
+};
+
+// ROS 2 std_msgs/msg/Byte: one octet, an unspecified 8 bit value.
+@appendable
+struct Byte {
+  octet data;
+};
+
+@appendable
+struct ByteMultiArray {
+  MultiArrayLayout layout;
+  sequence<octet> data;
+};
+
+// ROS 2 std_msgs/msg/Char renamed: `char` is an IDL built-in type.
+@appendable
+struct _Char {
+  uint8 data;
+};
+
+@appendable
+struct ColorRGBA {
+  float r;
+  float g;
+  float b;
+  float a;
+};
+
+// The counterpart of ROS 2's empty message: an IDL struct needs at least one member,
+// which is what the ROS 2 definition keeps a dummy for.
+@appendable
+struct Empty {
+  uint8 structure_needs_at_least_one_member;
+};
+
+@appendable
+struct Float32 {
+  float data;
+};
+
+@appendable
+struct Float32MultiArray {
+  MultiArrayLayout layout;
+  sequence<float> data;
+};
+
+@appendable
+struct Float64 {
+  double data;
+};
+
+@appendable
+struct Float64MultiArray {
+  MultiArrayLayout layout;
+  sequence<double> data;
+};
+
+// Standard metadata for higher-level stamped data types. The stamp is the
+// astra_builtin_interfaces/msg/Time of the imported base package.
+@appendable
+struct Header {
+  astra_builtin_interfaces::msg::Time stamp;
+  string frame_id;
+};
+
+// ROS 2 std_msgs/msg/Int8 renamed: `int8` is an IDL built-in type.
+@appendable
+struct _Int8 {
+  int8 data;
+};
+
+@appendable
+struct Int8MultiArray {
+  MultiArrayLayout layout;
+  sequence<int8> data;
+};
+
+// ROS 2 std_msgs/msg/Int16 renamed: `int16` is an IDL built-in type.
+@appendable
+struct _Int16 {
+  int16 data;
+};
+
+@appendable
+struct Int16MultiArray {
+  MultiArrayLayout layout;
+  sequence<int16> data;
+};
+
+// ROS 2 std_msgs/msg/Int32 renamed: `int32` is an IDL built-in type.
+@appendable
+struct _Int32 {
+  int32 data;
+};
+
+@appendable
+struct Int32MultiArray {
+  MultiArrayLayout layout;
+  sequence<int32> data;
+};
+
+// ROS 2 std_msgs/msg/Int64 renamed: `int64` is an IDL built-in type.
+@appendable
+struct _Int64 {
+  int64 data;
+};
+
+@appendable
+struct Int64MultiArray {
+  MultiArrayLayout layout;
+  sequence<int64> data;
+};
+
+// ROS 2 std_msgs/msg/String renamed: `string` is an IDL built-in type.
+@appendable
+struct _String {
+  string data;
+};
+
+// ROS 2 std_msgs/msg/UInt8 renamed: `uint8` is an IDL built-in type.
+@appendable
+struct _UInt8 {
+  uint8 data;
+};
+
+@appendable
+struct UInt8MultiArray {
+  MultiArrayLayout layout;
+  sequence<uint8> data;
+};
+
+// ROS 2 std_msgs/msg/UInt16 renamed: `uint16` is an IDL built-in type.
+@appendable
+struct _UInt16 {
+  uint16 data;
+};
+
+@appendable
+struct UInt16MultiArray {
+  MultiArrayLayout layout;
+  sequence<uint16> data;
+};
+
+// ROS 2 std_msgs/msg/UInt32 renamed: `uint32` is an IDL built-in type.
+@appendable
+struct _UInt32 {
+  uint32 data;
+};
+
+@appendable
+struct UInt32MultiArray {
+  MultiArrayLayout layout;
+  sequence<uint32> data;
+};
+
+// ROS 2 std_msgs/msg/UInt64 renamed: `uint64` is an IDL built-in type.
+@appendable
+struct _UInt64 {
+  uint64 data;
+};
+
+@appendable
+struct UInt64MultiArray {
+  MultiArrayLayout layout;
+  sequence<uint64> data;
+};
+
+};
+};

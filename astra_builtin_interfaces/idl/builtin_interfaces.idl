@@ -1,0 +1,44 @@
+// Copyright 2026 The Waytous Authors. All Rights Reserved.
+// Licensed under the Apache License, Version 2.0 (see the C/C++ headers in this
+// repository for the full text).
+//
+// astra_builtin_interfaces/msg: the two types every stamped message needs, field
+// for field the ROS 2 `builtin_interfaces/msg/Duration` and `,/Time` definitions
+// (docs/design/astra_builtin_interfaces.md section 2).
+//
+// Exactly two things differ from the .idl ROS 2 generates, and only these two:
+//
+//   * the module is named `astra_builtin_interfaces`, so the DDS type name is
+//     `astra_builtin_interfaces::msg::Time` instead of `builtin_interfaces::msg::Time`;
+//   * every struct carries `@appendable`, the IDL-first default of this tree
+//     (docs/07-idl-first-roadmap.md section 5), where ROS 2 leaves the extensibility
+//     unannotated.
+//
+// No struct name, member name, member order or member type differs. The file is
+// self-contained on purpose: it references no other .idl and no external path.
+
+module astra_builtin_interfaces {
+module msg {
+
+// A period between two time points.
+@appendable
+struct Duration {
+  // The seconds component, valid over all int32 values.
+  long sec;
+  // The nanoseconds component, valid in [0, 1e9), to be added to the seconds
+  // component: -1.7 s is {sec: -2, nanosec: 3e8}, 1.7 s is {sec: 1, nanosec: 7e8}.
+  unsigned long nanosec;
+};
+
+// A point in time, encoded exactly like Duration.
+@appendable
+struct Time {
+  // The seconds component, valid over all int32 values.
+  long sec;
+  // The nanoseconds component, valid in [0, 1e9), to be added to the seconds
+  // component: -1.7 s is {sec: -2, nanosec: 3e8}, 1.7 s is {sec: 1, nanosec: 7e8}.
+  unsigned long nanosec;
+};
+
+};
+};

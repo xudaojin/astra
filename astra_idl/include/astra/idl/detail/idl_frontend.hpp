@@ -90,6 +90,15 @@ namespace astra
                 /// The .idl the declaration was read from (absolute when the editor gave
                 /// an absolute path); diagnostics only.
                 std::string declared_in;
+                /// True when declared_in is one of FrontendResult::inputs, i.e. this run
+                /// declares the type instead of only pulling it in through #include.
+                ///
+                /// The registry projection is cut along this line
+                /// (docs/09-type-registry.md §2): the package that declares a type is the
+                /// one whose index.json lists it, and a package that only imports it leaves
+                /// the entry to that owner. owner stays the file that generates the
+                /// descriptor either way.
+                bool declared_in_input = false;
             };
 
             /// Result of one frontend run.

@@ -20,6 +20,7 @@
 #ifndef ASTRA_IDL_DETAIL_FILE_IO_HPP_
 #define ASTRA_IDL_DETAIL_FILE_IO_HPP_
 
+#include <dirent.h>
 #include <sys/stat.h>
 #include <unistd.h>
 
@@ -79,6 +80,44 @@ namespace astra
                     return true;
                 }
                 return errno == EEXIST && is_directory(path);
+            }
+
+            /// Remove @p path and everything below it; a path that does not exist is not an
+            /// error, so a caller can clear a directory a first run never created.
+            ///
+            /// The generator replaces the type registry of a run instead of merging into
+            /// it (docs/09-type-registry.md §2), and the install rule copies that directory
+            /// as it is, so a file left over from an earlier run is the one thing that would
+            /// survive into an installed registry nobody generated.
+            inline bool remove_tree(const std::string& path)
+            {
+                struct stat info{};
+                if (::lstat(path.c_str(), &info) != 0)
+                {
+                    return errno == ENOENT;
+                }
+                if (!S_ISDIR(info.st_mode))
+                {
+                    return ::unlink(path.c_str()) == 0;
+                }
+                DIR* directory = ::opendir(path.c_str());
+                if (directory == nullptr)
+                {
+                    return false;
+                }
+                bool removed = true;
+                while (const dirent* entry = ::readdir(directory))
+                {
+                    const std::string name = entry->d_name;
+                    if (name != "." && name != "..")
+                    {
+                        // Every entry is visited: one failure does not skip the rest.
+                        const bool entry_removed = remove_tree(join_path(path, name));
+                        removed = removed && entry_removed;
+                    }
+                }
+                ::closedir(directory);
+                return removed && ::rmdir(path.c_str()) == 0;
             }
 
             inline bool read_binary_file(const std::string& path, std::string* content, std::string* error)

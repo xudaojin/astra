@@ -19,10 +19,13 @@
 # ==============================================================================
 """The resident daemon: its lifecycle, its protocol and the latency it buys.
 
-Three things this file holds (docs/design/astra_tools.md section 3.8):
+Four things this file holds (docs/design/astra_tools.md section 3.8):
 
 * the lifecycle a user drives -- start, status, stop -- and the socket it creates
   (0600 in a 0700 directory, gone when the process is gone);
+* the race two tabs, two terminals or one ctest run stage without meaning to: five
+  starts at once leave one daemon, a socket file nobody answers on does not stop a
+  start, and a start that cannot come up says which log to read;
 * the wire: one JSON object per line, every operation of section 3.8.2, and a refusal
   that names what was wrong instead of ending the daemon;
 * the numbers the daemon exists for: a warm tab and a warm list stay far below the
@@ -45,12 +48,13 @@ daemons it started: a test run leaves no resident process behind.
 import json
 import os
 import signal
+import socket
 import subprocess
 import sys
 import time
 import unittest
 
-from daemon_support import daemon_state, stop_daemons
+from daemon_support import daemon_pids, daemon_state, stop_daemons, stop_stray_fixtures, wait_gone
 
 TESTS_DIRECTORY = os.path.dirname(os.path.abspath(__file__))
 
@@ -60,6 +64,9 @@ TESTS_DIRECTORY = os.path.dirname(os.path.abspath(__file__))
 WARM_DOMAIN = 137
 PLAIN_DOMAIN = 138
 LIFECYCLE_DOMAIN = 139
+#: The domain the starts race on: five at once, a stale socket, and a backend that
+#: cannot be loaded. It is unused by every other file of the tree (140 is nobody's).
+RACE_DOMAIN = 140
 
 #: What one warm tab and one warm list may cost. A daemon answers in tens of
 #: milliseconds; this ceiling is what is left of a machine under load (section 6.4).
@@ -71,6 +78,11 @@ NODE_TOPIC = "/astra_tools/chatter"
 
 #: How long a case keeps waiting for discovery to catch up with a fixture.
 DISCOVERY_CEILING_SECONDS = 60.0
+
+#: How long the daemon gets to read one heartbeat before the case starts it once more:
+#: a pair of participants that never discovered each other is not going to, and a fresh
+#: daemon finds the fixture in about a second.
+NODE_RETRY_SECONDS = 20.0
 
 
 def _required(name):
@@ -119,6 +131,10 @@ def _stop_process(process):
         except subprocess.TimeoutExpired:
             process.kill()
             process.wait(timeout=20)
+    # wait() reaps it, and /proc is what says so to a case that asserts afterwards: the
+    # fixture of one case is a publisher in the domain of the next one until it is gone.
+    if not wait_gone([process.pid], 5.0):
+        raise AssertionError("the fixture %d survived its stop" % process.pid)
     # The two pipes of the fixture are this process' file objects: closing them here is
     # what keeps the run free of ResourceWarnings at interpreter exit.
     for stream in (process.stdout, process.stderr):
@@ -126,17 +142,29 @@ def _stop_process(process):
             stream.close()
 
 
-def _socket_path(domain):
+def _socket_path(domain, backend=None):
     """Where the daemon of one domain listens, as section 3.8.1 spells it."""
     import astra_tools.daemon as astra_daemon
-    return astra_daemon.socket_path(domain, None)
+    return astra_daemon.socket_path(domain, backend)
+
+
+def setUpModule():
+    """Clear the domains of this file of what an earlier, interrupted run left on them.
+
+    A fixture of a run that ctest killed keeps publishing into its domain, and the next
+    run counts it: a case that expects one publisher sees two and fails for a reason it
+    did not cause. The domains below are this file's own (docs/design/astra_tools.md,
+    the domain table at its end), so nothing else can be using them.
+    """
+    stop_stray_fixtures((WARM_DOMAIN, PLAIN_DOMAIN, LIFECYCLE_DOMAIN, RACE_DOMAIN))
 
 
 def tearDownModule():
     tool = os.environ.get("ASTRA_TOOLS_ASTRA")
     if not tool or not os.path.exists(tool):
         return
-    stop_daemons(tool, _environment(tool), (WARM_DOMAIN, PLAIN_DOMAIN, LIFECYCLE_DOMAIN))
+    stop_daemons(tool, _environment(tool),
+                 (WARM_DOMAIN, PLAIN_DOMAIN, LIFECYCLE_DOMAIN, RACE_DOMAIN))
 
 
 class LifecycleCase(unittest.TestCase):
@@ -232,6 +260,79 @@ class LifecycleCase(unittest.TestCase):
             self.assertIn(field, document)
 
 
+class RaceCase(unittest.TestCase):
+    """Starts that arrive at the same moment, which is what two tabs really are.
+
+    Five starts at once used to spawn five daemons: each one found the socket file of the
+    previous one, unlinked it and bound its own, so a client that had connected to the
+    file never heard an answer and timed out after five seconds. The lock now decides who
+    spawns and everybody else waits for that daemon, and what is asserted here is the
+    count of processes: the socket cannot report a second daemon that holds no socket.
+    """
+
+    def setUp(self):
+        self.tool = _required("ASTRA_TOOLS_ASTRA")
+        self.env = _environment(self.tool)
+        stop_daemons(self.tool, self.env, (RACE_DOMAIN,))
+        self.path = _socket_path(RACE_DOMAIN)
+
+    def tearDown(self):
+        stop_daemons(self.tool, self.env, (RACE_DOMAIN,))
+        self.assertEqual([], daemon_pids(self.path), "a daemon survived the case")
+
+    def testFiveStartsAtOnceLeaveOneDaemon(self):
+        """Five commands, one daemon, five exit codes of 0 (section 3.8.4)."""
+        processes = [subprocess.Popen(
+            [self.tool, "daemon", "start", "--domain-id", str(RACE_DOMAIN)],
+            env=self.env, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+            for _ in range(5)]
+        reports = [process.communicate(timeout=180) for process in processes]
+        for process, report in zip(processes, reports):
+            self.assertEqual(0, process.returncode, report[1])
+            self.assertIn("Daemon", report[0])
+        pids = daemon_pids(self.path)
+        self.assertEqual(1, len(pids), "five starts left %r" % (pids,))
+        state = daemon_state(self.tool, self.env, RACE_DOMAIN)
+        self.assertTrue(state.get("running"), state)
+        self.assertEqual(pids[0], state.get("pid"), state)
+        # A start is finished when its socket serves, not when a process exists.
+        completed = _run(self.tool, ("daemon", "status", "--json", "--domain-id",
+                                     str(RACE_DOMAIN)), self.env)
+        self.assertEqual(0, completed.returncode, completed.stderr)
+
+    def testASocketFileNobodyAnswersOnIsReplaced(self):
+        """A file left by a daemon that is gone is removed, and the start retried once."""
+        directory = os.path.dirname(self.path)
+        if not os.path.isdir(directory):
+            os.makedirs(directory, 0o700)
+        listener = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        try:
+            listener.bind(self.path)
+        finally:
+            listener.close()
+        self.assertTrue(os.path.exists(self.path),
+                        "the case did not leave a socket file to recover from")
+        self.assertEqual([], daemon_pids(self.path), "something already answers there")
+        started = _run(self.tool, ("daemon", "start", "--domain-id", str(RACE_DOMAIN)),
+                       self.env)
+        self.assertEqual(0, started.returncode, started.stderr)
+        self.assertEqual(1, len(daemon_pids(self.path)), daemon_pids(self.path))
+        self.assertTrue(daemon_state(self.tool, self.env, RACE_DOMAIN).get("running"))
+
+    def testAFailedStartNamesTheLogItCanBeReadIn(self):
+        """A backend that cannot be loaded: the error carries the log and its tail."""
+        failed = _run(self.tool, ("daemon", "start", "--domain-id", str(RACE_DOMAIN),
+                                  "--backend", "no_such_backend"), self.env)
+        self.assertEqual(1, failed.returncode, failed.stderr)
+        self.assertIn("its log is", failed.stderr)
+        log = failed.stderr.split("its log is ", 1)[1].splitlines()[0].strip()
+        self.assertTrue(os.path.exists(log), failed.stderr)
+        self.assertIn("the last", failed.stderr)
+        self.assertIn("no_such_backend", failed.stderr)
+        self.assertEqual([], daemon_pids(_socket_path(RACE_DOMAIN, "no_such_backend")),
+                         "a failed start left a process behind")
+
+
 class WarmCase(unittest.TestCase):
     """What the daemon is for: a warm tab, a warm list and reliable node names."""
 
@@ -245,28 +346,65 @@ class WarmCase(unittest.TestCase):
         cls.env = _environment(cls.tool)
         # The heartbeat is a decoded IDL message, and the daemon is the one decoding it.
         cls.env["ASTRA_TYPE_REGISTRY_DIR"] = heartbeat
+        cls.fixture = None
         stop_daemons(cls.tool, cls.env, (WARM_DOMAIN,))
-        cls.fixture = _start_fixture(fixture, WARM_DOMAIN, cls.env)
-        started = _run(cls.tool, ("daemon", "start", "--domain-id", str(WARM_DOMAIN)), cls.env)
-        if started.returncode != 0:
-            raise AssertionError("the daemon did not start: %s" % started.stderr)
-        cls._wait_for_the_node()
+        try:
+            cls.fixture = _start_fixture(fixture, WARM_DOMAIN, cls.env)
+            started = _run(cls.tool, ("daemon", "start", "--domain-id", str(WARM_DOMAIN)),
+                           cls.env)
+            if started.returncode != 0:
+                raise AssertionError("the daemon did not start: %s" % started.stderr)
+            cls._wait_for_the_node()
+        except BaseException:
+            # A class that cannot be set up never sees its tearDownClass, so a fixture
+            # started here would publish into the next run's domain as a second publisher.
+            cls._stop_fixture()
+            stop_daemons(cls.tool, cls.env, (WARM_DOMAIN,))
+            raise
 
     @classmethod
     def _wait_for_the_node(cls):
-        """The daemon has read a heartbeat once its table holds the fixture."""
+        """The daemon has read a heartbeat once its table holds the fixture.
+
+        Two participants that never discovered each other do not start doing it a minute
+        later, so the wait is interrupted once by a fresh daemon: the fixture keeps its
+        participant and the daemon gets a new one, which on a machine without shared
+        memory transport (discovery over UDP alone) is what turns a lost pair into a
+        found one. The wait is still bounded by DISCOVERY_CEILING_SECONDS.
+        """
         deadline = time.monotonic() + DISCOVERY_CEILING_SECONDS
+        restart_at = time.monotonic() + NODE_RETRY_SECONDS
+        document = {}
         while time.monotonic() < deadline:
             document = daemon_state(cls.tool, cls.env, WARM_DOMAIN)
             if document.get("nodes"):
                 return
+            if time.monotonic() >= restart_at and cls.fixture.poll() is None:
+                restart_at = deadline  # one retry, not a loop of starts
+                cls._restart_daemon()
+                continue
             time.sleep(0.1)
-        raise AssertionError("the daemon never read a heartbeat: %s" % document)
+        raise AssertionError("the daemon never read a heartbeat: %s%s"
+                             % (document, _fixture_state(cls.fixture)))
+
+    @classmethod
+    def _restart_daemon(cls):
+        stop_daemons(cls.tool, cls.env, (WARM_DOMAIN,))
+        started = _run(cls.tool, ("daemon", "start", "--domain-id", str(WARM_DOMAIN)), cls.env)
+        if started.returncode != 0:
+            raise AssertionError("the daemon did not come back: %s" % started.stderr)
+
+    @classmethod
+    def _stop_fixture(cls):
+        fixture = getattr(cls, "fixture", None)
+        cls.fixture = None
+        if fixture is not None:
+            _stop_process(fixture)
 
     @classmethod
     def tearDownClass(cls):
         stop_daemons(cls.tool, cls.env, (WARM_DOMAIN,))
-        _stop_process(cls.fixture)
+        cls._stop_fixture()
 
     def testAWarmTabIsFarBelowTheDirectPath(self):
         """Ten tabs in a row, each one measured; the daemon answers all of them."""
@@ -476,6 +614,20 @@ def _alive(pid):
     except OSError:
         return False
     return True
+
+
+def _fixture_state(process):
+    """What a failed wait adds about the fixture: it runs, or it died and said why."""
+    if process is None:
+        return " (no fixture was started)"
+    if process.poll() is None:
+        return " (the fixture %d is still running)" % process.pid
+    try:
+        error = (process.stderr.read() or "").strip()
+    except (OSError, ValueError):
+        error = ""
+    return (" (the fixture exited with status %s: %s)"
+            % (process.returncode, error[:400] or "no diagnostic"))
 
 
 if __name__ == "__main__":

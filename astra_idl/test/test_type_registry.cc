@@ -346,12 +346,23 @@ namespace
         return found == object.object.end() ? nullptr : &found->second;
     }
 
+    /// astra_idl_gen over every .idl of @p idls into @p output: one package, several
+    /// input files, which is the shape the package boundary of the registry is about.
+    astra_idl_test::CommandResult run_generator_on_all(const std::vector<std::string>& idls,
+                                                       const std::string& output)
+    {
+        std::string command = astra_idl_test::idl_gen_path() + " -o " + astra_idl_test::shell_quote(output);
+        for (const std::string& idl : idls)
+        {
+            command += " " + astra_idl_test::shell_quote(idl);
+        }
+        return astra_idl_test::run_command(command);
+    }
+
     /// astra_idl_gen over one .idl into @p output.
     astra_idl_test::CommandResult run_generator_on(const std::string& idl, const std::string& output)
     {
-        return astra_idl_test::run_command(astra_idl_test::idl_gen_path() + " -o " +
-                                           astra_idl_test::shell_quote(output) + " " +
-                                           astra_idl_test::shell_quote(idl));
+        return run_generator_on_all({idl}, output);
     }
 
     /// One member of "fields" exactly as docs/09-type-registry.md §3 spells it: a
@@ -580,6 +591,63 @@ TEST(TypeRegistry, IndexListsEveryTypeWithItsPath)
         EXPECT_TRUE(astra_idl_test::file_exists(directory.file("out") + "/types/" + entry.second))
             << entry.second;
     }
+}
+
+/// docs/09-type-registry.md §2: one registry per message package, cut along the
+/// declaration. A type that a run only pulls in through #include is left to the registry of
+/// the package that declares it, so a reader merges packages instead of finding one type
+/// described twice.
+TEST(TypeRegistry, ListsOnlyTheTypesTheInputsDeclare)
+{
+    const std::string fixture = astra_idl_test::idl_fixture_dir();
+
+    // One input that #includes a second file: this run declares Payload and only imports
+    // Header.
+    astra_idl_test::TempDir imported;
+    ASSERT_FALSE(imported.path().empty());
+    const astra_idl_test::CommandResult imported_run =
+        run_generator_on(fixture + "/probe_main.idl", imported.file("out"));
+    ASSERT_EQ(imported_run.exit_code, 0) << imported_run.error;
+
+    Json index;
+    std::string error;
+    ASSERT_TRUE(load_json(imported.file("out") + "/types/index.json", &index, &error)) << error;
+    const Json* types = find(index, "types");
+    ASSERT_NE(types, nullptr);
+    ASSERT_EQ(types->object.size(), 1u) << "the registry of a package describes what it declares";
+    const Json* payload = find(*types, "probe::main::Payload");
+    ASSERT_NE(payload, nullptr);
+    expect_string(*payload, "probe_main/probe_main_Payload.json", "probe::main::Payload");
+    EXPECT_EQ(find(*types, "probe::base::Header"), nullptr)
+        << "the imported type belongs to the registry of the package that declares it";
+    EXPECT_FALSE(astra_idl_test::file_exists(imported.file("out") + "/types/probe_base"))
+        << "no directory of the imported package either";
+
+    // Nothing else is cut: the header and the schema table of the importing input still
+    // carry the imported type, which is what keeps a cross package member compiling and
+    // decoding with the very same codec.
+    EXPECT_TRUE(astra_idl_test::file_exists(imported.file("out") + "/probe_base_Header.hpp"));
+    std::string imported_table;
+    ASSERT_TRUE(astra_idl_test::read_file(imported.file("out") + "/probe_main_types.cc", &imported_table));
+    EXPECT_NE(imported_table.find("Header_descriptor = {"), std::string::npos) << imported_table;
+
+    // Both files listed as inputs: each one declares its type, so both are described, each
+    // below the directory of the file that declares it.
+    astra_idl_test::TempDir declared;
+    ASSERT_FALSE(declared.path().empty());
+    const astra_idl_test::CommandResult declared_run = run_generator_on_all(
+        {fixture + "/probe_main.idl", fixture + "/probe_base.idl"}, declared.file("out"));
+    ASSERT_EQ(declared_run.exit_code, 0) << declared_run.error;
+
+    Json both;
+    ASSERT_TRUE(load_json(declared.file("out") + "/types/index.json", &both, &error)) << error;
+    const Json* both_types = find(both, "types");
+    ASSERT_NE(both_types, nullptr);
+    ASSERT_EQ(both_types->object.size(), 2u);
+    const Json* header = find(*both_types, "probe::base::Header");
+    ASSERT_NE(header, nullptr);
+    expect_string(*header, "probe_base/probe_base_Header.json", "probe::base::Header");
+    EXPECT_NE(find(*both_types, "probe::main::Payload"), nullptr);
 }
 
 /// docs/09-type-registry.md §3: the nine structs of the migration fixture, with the

@@ -1,0 +1,18 @@
+// Copyright 2026 The Waytous Authors. All Rights Reserved.
+// Licensed under the Apache License, Version 2.0 (see the C/C++ headers in this
+// repository for the full text).
+//
+// The consumer's own message: the point of the external-consumer project is that
+// generating a type and using an installed astra_std_msgs type are one target.
+
+module astra {
+module consumer {
+
+@appendable
+struct Telemetry {
+  double value;
+  string sensor_id;
+};
+
+};
+};

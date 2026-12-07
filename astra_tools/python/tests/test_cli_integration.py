@@ -43,7 +43,7 @@ import tempfile
 import time
 import unittest
 
-from daemon_support import stop_daemons
+from daemon_support import stop_daemons, stop_stray_fixtures
 
 TESTS_DIRECTORY = os.path.dirname(os.path.abspath(__file__))
 TYPE_NAME = "astra::tools::test::Sample"
@@ -60,6 +60,16 @@ CHATTER_TYPE_NAME = "astra::fixture::Chatter"
 CODEC_DOMAIN = 131
 NODE_DOMAIN = 132
 KILL_DOMAIN = 133
+
+
+def setUpModule():
+    """Clear the domains of this file of the fixtures of an earlier, interrupted run.
+
+    A fixture that was killed with its ctest process keeps publishing into its domain,
+    and this run then sees two publishers where it started one. The three domains below
+    are this file's own (docs/design/astra_tools.md, the domain table at its end).
+    """
+    stop_stray_fixtures((CODEC_DOMAIN, NODE_DOMAIN, KILL_DOMAIN))
 
 
 def tearDownModule():

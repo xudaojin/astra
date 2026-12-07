@@ -112,6 +112,17 @@ namespace astra
                 result.error = "cannot create output directory '" + output_dir + "': " + std::strerror(errno);
                 return result;
             }
+            // The registry directory is *replaced*, not merged into: the types this run
+            // declares are its whole content (docs/09-type-registry.md §2). A JSON file an
+            // earlier run wrote -- a type that .idl no longer declares, or one the package
+            // boundary gave to another package -- must not survive into the install tree,
+            // which copies this directory as it is.
+            const std::string registry_dir = detail::join_path(output_dir, detail::kTypeRegistryRoot);
+            if (!detail::remove_tree(registry_dir))
+            {
+                result.error = "cannot clear the type registry directory '" + registry_dir + "'";
+                return result;
+            }
 
             for (const detail::RenderedIdlFile& file : files)
             {

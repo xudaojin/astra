@@ -69,6 +69,8 @@ set(ASTRA_MODULES
     astra_parameters
     astra_components
     astra_tools
+    astra_builtin_interfaces
+    astra_std_msgs
     examples
 )
 

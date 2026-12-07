@@ -25,7 +25,7 @@
 // 与 ROS 2 教程的 MinimalSubscriber 一一对应，只是名字前缀不同：
 //   rclcpp::Node -> astra::Node
 //   RCLCPP_INFO(logger, "...") -> ALOGI << "..."（六档流式宏，写默认 logger；行里是进程名）
-//   std_msgs::msg::String::ConstSharedPtr -> std::shared_ptr<const astra::demo::strings::StringData>
+//   std_msgs::msg::String::ConstSharedPtr -> std::shared_ptr<const astra::demo::strings::String>
 
 #include <astra/rclcpp/rclcpp.hpp>
 
@@ -36,7 +36,7 @@
 #include <memory>
 #include <string>
 #include "astra/logging/alog.hpp"
-#include "astra_demo_strings_StringData.hpp"
+#include "astra_demo_strings_String.hpp"
 
 
 namespace
@@ -62,13 +62,13 @@ public:
     explicit SubscriberNode(std::size_t limit = 0) : Node("subscriber_node"), received_(0), limit_(limit)
     {
         // 队列长度 10
-        subscription_ = this->create_subscription<astra::demo::strings::StringData>(
+        subscription_ = this->create_subscription<astra::demo::strings::String>(
             "chatter", 10, std::bind(&SubscriberNode::TopicCallback, this, std::placeholders::_1));
         ALOGI << "Subscriber node started";
     }
 
 private:
-    void TopicCallback(const std::shared_ptr<const astra::demo::strings::StringData>& message)
+    void TopicCallback(const std::shared_ptr<const astra::demo::strings::String>& message)
     {
         // 公开成员结构体：成员就是字段本身，没有 data() 访问器。
         ALOGI << "Received: '" << message->data << "'";
@@ -79,7 +79,7 @@ private:
         }
     }
 
-    astra::Subscription<astra::demo::strings::StringData>::SharedPtr subscription_;
+    astra::Subscription<astra::demo::strings::String>::SharedPtr subscription_;
     std::size_t received_;
     std::size_t limit_;
 };

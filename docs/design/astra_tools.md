@@ -352,13 +352,14 @@ daemon，目标出现就返回"。`--timeout-ms` 的语义（等多久、超时�
 | --- | --- | --- | --- |
 | socket | `${XDG_RUNTIME_DIR:-/tmp}/astra/daemon-<domain>-<backend>.sock` | 0600 | 一个 `(domain, backend)` 一个 daemon；路径里带这两个，所以两个域不会共用 |
 | 目录 | `${XDG_RUNTIME_DIR:-/tmp}/astra/` | 0700 | 不存在就建；已有但更宽就收紧 |
-| 锁 | 同目录，`.sock.lock` | 0600 | flock：拉起时串行化、daemon 活着的整个期间持有；干净退出时删掉 |
+| 锁 | 同目录，`.sock.lock` | 0600 | flock：拉起时串行化、daemon 活着的整个期间持有；进程退出即释放，**文件保留**（删它会让等在旧 inode 上的进程和新建文件的进程各持一把锁） |
 | 日志 | 同目录，`.log` | 0600 | 子进程的 stdout/stderr（vendor 中间件的告警都落在这里，不落到终端）；超过 1 MiB 下次拉起时清空 |
 
 - **生命周期**：只由 `astra daemon start` 或"命令发现没有 daemon 时自动拉起"（§3.8.4）产生；
   **不自动退出**（没有空闲超时），`astra daemon stop` 或 SIGTERM 结束它。
-- **清理**：进程退出时 unlink socket（`finally`）；被 SIGKILL 打断时 socket 文件留在原地，
-  下一个客户端的 connect 拿到 `ECONNREFUSED`，删掉这个死文件并重新拉起（§3.8.4）。
+- **清理**：进程退出时 unlink **自己 bind 的**那个 socket（`finally`；抢锁失败、从没 bind 过的
+  进程什么都不删）；被 SIGKILL 打断时 socket 文件留在原地，下一个客户端的 connect 拿到
+  `ECONNREFUSED`，删掉这个死文件并重新拉起（§3.8.4）。
 - **不广播**：daemon 与工具一样把 `ASTRA_GRAPH_DISCOVERY` 置 0（§3.5），所以它不会出现在
   `astra node list` 里；但它的 participant 照旧出现在 `get_participants()` 里——那是一句实话。
 - `setup.sh` / `setup.bash` / `setup.zsh` **不**拉起 daemon：装完不用就不该有后台进程（`docs/06-install-layout.md` §5.2）。
@@ -418,14 +419,26 @@ daemon，目标出现就返回"。`--timeout-ms` 的语义（等多久、超时�
    立即返回，不等它），**本次调用仍旧走直连路径**。所以第一次慢一次（还是老的 0.3 s），之后就是毫秒级；
 4. daemon 明确拒绝（`ok:false`）或应答超时 → 打印一行诊断到 stderr，本次调用走直连路径。
 
-拉起本身做了三件防抖的事，避免"一串 Tab 起一串进程"：
+拉起本身按"谁负责 spawn"串行化，避免"一串 Tab 起一串进程"——更避免"两个 Tab 起两个 daemon，
+后一个 unlink 前一个的 socket，于是客户端连上的是一个没人应答的文件"：
 
-- 一个 flock 让别人别同时拉（拿不到锁就直接走直连，不排队）；
-- 锁文件里写一个**拉起时刻**，5 s 内不重复拉起（一次失败的拉起最多每 5 s 重试一次，而不是每个 Tab 一次）；
+- socket 旁边的 `.lock` 是唯一的仲裁者：拿到 flock 的进程负责 spawn，**并把锁的 fd 交给子进程**
+  （`Popen(pass_fds=...)`，`ASTRA_DAEMON_LOCK_FD`）。锁在 fork 之前拿到、由 daemon 持有到它退出，
+  所以"拉起已经开始"和"daemon 持有锁"之间没有空档——第二个 start 找不到"锁是空的"这一刻；
+- 拿不到锁的进程**不 spawn**，而是轮询 `ping` 等那个 daemon：首探立即，间隔从 10 ms 退避到 100 ms
+  上限，直到 START_TIMEOUT_MS（5 s）。判据是**应答**，不是 socket 文件存在——"文件在、进程已死"
+  恰恰是这里最常见的状态，拿文件当判据就会对着一个死 socket 超时；
+- 拉起者在拿到锁之后再探一次（双检），再 spawn；
+- 锁文件里写一个**拉起时刻**，自动拉起路径 5 s 内不重复拉起（一次失败的拉起最多每 5 s 重试一次，
+  而不是每个 Tab 一次）；显式的 `astra daemon start` 不吃这个窗口——用户要的就是现在起来；
 - 例外：socket 文件在、但没人应答（`ECONNREFUSED`）说明上一个 daemon 已经死了，这时**立即重启**，
-  不吃那 5 s——死掉的 socket 是确定的证据，不是"可能还在启动"。
+  不吃那 5 s；这种陈旧文件会被删掉，且**只重试一次**（不是一个删-起循环）；
+- 一次 start 等不到应答时报错，而不是沉默：日志路径 + 那个子进程的状态（还活着 / 退码几），
+  子进程已经退出时再附上**日志最后 10 行**——一次失败的拉起必须能自证原因（`astra daemon stop`
+  对称地等到进程真的消失才说 "stopped"）。
 
-daemon 进程本身用同一把锁保证"一个 `(domain, backend)` 只有一个"：抢不到锁的那个安静退出（退码 0）。
+daemon 进程本身用同一把锁保证"一个 `(domain, backend)` 只有一个"：锁由拉起者交到它手上，
+所以它从出生起就持有它；自己抢不到锁的那个安静退出（退码 0），并且**不碰**别人的 socket 文件。
 
 | 命令 | 走 daemon | 为什么 |
 | --- | --- | --- |
@@ -657,27 +670,30 @@ node 用例还要第二个根：心跳类型是 `astra_rclcpp` 的包（`share/a
 | `astra_tools.python_yaml` | YAML 渲染：嵌套、序列、引号、null、空容器 |
 | `astra_tools.python_codec_consistency` | **防漂移**：同一 payload，`astra_rclpy.codec` 与 C++ `TypeSupport<T>::Deserialize` 的字段值必须相同 |
 | `astra_tools.python_cli` | `list/info/type/echo(--raw/--field/--json)/hz`（`hz` 与 `type` 都是多 topic）、`node list/info/kill`（真进程 + 真 SIGTERM）、端点类型名与心跳注册表文档的一致性、注册表缺失、未知 topic/节点、用法错误 |
-| `astra_tools.python_completion` | 补全：静态候选（分组/子命令/选项、前缀过滤、`--domain-id` 缺值不出候选）、动态候选（夹具发布者的 topic 出现在 `topic echo <TAB>` 的答案里）、空域 ≤500 ms 且退 0、bundled `astra.bash` 在真 bash（`--norc -i`）里填 `COMPREPLY`、argcomplete 路径（装了才跑，否则跳过） |
-| `astra_tools.python_daemon` | **daemon**（§3.8）：`start/status/stop` 一轮的真实输出与退出码、socket 0600 且目录 0700、`start` 幂等、没 daemon 时 `stop` 也是一句回答、命令自动拉起（第一次直连 + 之后毫秒级）、协议八条 op、坏请求不打死服务、SIGKILL 后的死 socket 被下一条命令替换、**温补全 10 次与 `topic list` 10 次各 ≤400 ms**（宽松上限抗 CI 抖动，真实值写在断言信息里）、**node 补全 5/5 命中**、daemon 不把自己列进节点表、**daemon 与 `--no-daemon` 两条路径逐项相等**（topic 列表/计数/端点/类型/节点）、`--no-daemon` 不拉起任何进程 |
+| `astra_tools.python_completion` | 补全：静态候选（分组/子命令/选项、前缀过滤、`--domain-id` 缺值不出候选）、动态候选（夹具发布者的 topic 出现在 `topic echo <TAB>` 的答案里）、空域 Tab 不等待（冷启动含开域 <1 s）且退 0、bundled `astra.bash` 在真 bash（`--norc -i`）里填 `COMPREPLY`、argcomplete 路径（装了才跑，否则跳过） |
+| `astra_tools.python_daemon` | **daemon**（§3.8）：`start/status/stop` 一轮的真实输出与退出码、socket 0600 且目录 0700、`start` 幂等、没 daemon 时 `stop` 也是一句回答、命令自动拉起（第一次直连 + 之后毫秒级）、协议八条 op、坏请求不打死服务、SIGKILL 后的死 socket 被下一条命令替换、**温补全 10 次与 `topic list` 10 次各 ≤400 ms**（宽松上限抗 CI 抖动，真实值写在断言信息里）、**node 补全 5/5 命中**、daemon 不把自己列进节点表、**daemon 与 `--no-daemon` 两条路径逐项相等**（topic 列表/计数/端点/类型/节点）、`--no-daemon` 不拉起任何进程；**5 个 start 并发只有 1 个 daemon 进程**（按 `/proc` 的 cmdline 数，全部退码 0）、**陈旧 socket 文件（有文件、无进程）被删掉后重试一次即恢复**、**起不来的 start 报错带日志路径与最后 10 行** |
 | `astra_tools.installed_prefix` | **安装后可用**：`cmake --install` 到构建目录下的临时前缀，只设 `PATH`/`PYTHONPATH`/`LD_LIBRARY_PATH` 指向它，跑装好的 `bin/astra topic list`（空域也退码 0）；同时断言 bindir 只有 `astra`，旧的 `astra-topic`/`astra-node` 不在 |
 
 解码器与注册表的单测跟着实现搬到了 `astra_rclpy`（`astra_rclpy.python_codec` / `python_registry`），
 本模块不再重复测一遍别人的实现；`python_layering` 与 `static_no_c_abi_binding` 不需要后端，
 窄构建（没有 Fast DDS）里照样注册、照样跑。
 
-**domain 分配**：`71`（解码 echo）、`72`（node 查询 + `--raw`）、`73`（kill，会杀掉 fixture）、
-`74`/`75`（补全，空域用 75）、`78`（补全预算）、`82`/`83`/`84`（daemon：温查询、空域与协议、生命周期），
-每个用例类一个 domain，`ctest -j` 并发不互相污染。
+**domain 分配**（现行：见"测试用的 DDS domain 分配"表）：`131`/`132`/`133` 是 CLI（codec、node、
+kill），`134`/`135`/`136` 是补全（发布者、空域、节点预算），`137`/`138`/`139`/`140` 是 daemon
+（温查询、空域与协议、生命周期、**并发拉起**），每个用例类一个 domain，`ctest -j` 并发不互相污染。
 
-daemon 那三个 domain 是**独占**的：`astra_tools.python_daemon` 里有"两条路径逐项相等"的对照用例，
-同域里还有别的进程发 topic 就会让它变成假失败。`71`/`72` 与 `astra_rmw_cyclonedds_cpp` 的
+daemon 那四个 domain 是**独占**的：`astra_tools.python_daemon` 里有"两条路径逐项相等"的对照用例，
+同域里还有别的进程发 topic 就会让它变成假失败；`140` 更严——它数"这个 socket 有几个 daemon 进程"，
+同域里别人的 daemon 会被数进去。`71`/`72` 与 `astra_rmw_cyclonedds_cpp` 的
 `test_plugin_load` 同域（那几个用例只断言"包含"，不要求相等，所以不冲突）；`79` 归
 `astra_rmw_cyclonedds_cpp` 的 `test_discovery_semantics`——挑 domain 时先看这两个文件。
 
 **运行目录**：会碰到 daemon 的用例由 CTest 把 `XDG_RUNTIME_DIR` 指到
 `<build>/astra_tools/test-runtime`（§3.8.1 的 socket 就在它下面），所以测试既不要求用户的运行目录可写，
-也不在用户的运行目录里留文件；每个用例文件结束（`tearDownModule`）时停掉**自己 domain** 的 daemon——
-常驻进程按设计不会自己退，测试跑完就该只剩构建目录。
+也不在用户的运行目录里留文件；每个用例文件开始（`setUpModule`）先清掉**自己 domain** 上"上一轮残留的
+夹具进程"，结束（`tearDownModule`）时停掉自己 domain 的 daemon **并等进程真的消失**（`daemon stop`
+等到 /proc 里没有那个 pid，不是"kill 完立刻断言"）——常驻进程按设计不会自己退，而一个没退干净的
+fixture 会在下一轮变成"同一 topic 两个 publisher"的假失败（§6.1）。
 
 运行：
 
@@ -768,7 +784,7 @@ domain 是 CTest 之间的**共享资源**：两个用例用同一个 domain 会
 | 2–10 | 早期模块的端到端用例（`astra_rcl`、`astra_rclcpp`、`examples`） |
 | 41–53 | `astra_tools` 早期的 CLI 用例（历史，已并入下表） |
 | 60–79 | `astra_rmw*` 后端契约 / 互通 / 跨进程用例 |
-| 131–139 | **`astra_tools` 专用块**（CLI 131–133、补全 134–136、daemon 137–139） |
+| 131–140 | **`astra_tools` 专用块**（CLI 131–133、补全 134–136、daemon 137–140） |
 
 规则：**新增用例先查这张表**，取一个没人用的号；domain ≥187 会落到临时端口区间（`7400+250*domain`），
 在容器/受限网络里可能 bind 失败（docs/03 D15），不要用。

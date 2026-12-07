@@ -1052,10 +1052,19 @@ JSON 里没有 schema 表里没有的东西，也没有反过来。
 
 `<out>` 是 `astra_idl_gen -o` 的目录（构建期即 `<gen_dir>`）。`<mangled>` 与头文件名同源
 （全限定名把 `::` 换成 `_`），`<idl-stem>` 与 `idl_file` 取该类型的**归属输入**（§9.3 第 4 条：
-声明它的输入，或第一个把它 `#include` 进来的输入）。于是目录名永远是"定义它的那份
-`<stem>_types.cc`"的 stem：注册表不会有只在 JSON 里出现的分组，`_descriptor` 的定义点与 JSON
-的位置一一对应。`index.json` 的条目按类型名排序，因此索引与 `IDLS` 的列出顺序无关；同输入两次
-运行逐字节一致（§5.2）。
+声明它的输入，或第一个把它 `#include` 进来的输入），所以目录名永远是"定义它的那份
+`<stem>_types.cc`"的 stem。`index.json` 的条目按类型名排序，因此索引与 `IDLS` 的列出顺序无关；
+同输入两次运行逐字节一致（§5.2）。每次运行**替换**整个 `types/` 目录，不让上一次运行的 JSON 存活。
+
+**注册表按"声明包"切分。** `render_type_registry()` 只投影**本次运行输入 `.idl` 自己声明**的类型
+（`TypeModel::declared_in_input`：`declared_in` 落在 `FrontendResult::inputs` 里）。只靠
+`#include` 拉进来的类型不写进本包注册表——它的条目由**声明它的那个包**负责。跨包引用因此靠
+**合并解析**：消费方扫描已安装的各包 `types/*/index.json` 合并成一张表（`astra_rclpy.registry`），
+同一类型只被一个包描述，不会出现"合并时告警并丢弃后一个"的重复条目。
+
+**被裁的只有注册表这一层。** C++ 头、`<stem>_types.cc` 的 schema 表与 `TypeDescriptor` 仍按归属
+输入生成（§9.3 第 4 条）：被 import 的类型在本包里照样有头、有描述符、照样参与编解码，跨包成员
+（`Header` 里的 `Time`）编译与解码都不受影响。裁掉的是"谁在自己的 `index.json` 里列出它"。
 
 单类型文件的键（`docs/09-type-registry.md` §3 冻结）：`schema_version`、`type_name`、
 `idl_file`、`extensibility`、`fields`；枚举**额外**带 `underlying`（恒 `int32`，与生成的
@@ -1121,28 +1130,26 @@ JSON 里没有 schema 表里没有的东西，也没有反过来。
 ### 10.5 CMake 与安装
 
 `astra_generate_idl_types()` 在同一条自定义命令里产出注册表（与 `<stem>_types.cc` 同一次运行），
-并把 `<gen_dir>/types` 装进：
+并把 `<gen_dir>/types` 的**内容**装进该包自己的目录：
 
-    <prefix>/share/astra/types/          (COMPONENT astra_idl)
+    <prefix>/share/astra/types/<PACKAGE>/index.json
+    <prefix>/share/astra/types/<PACKAGE>/<idl-stem>/<mangled>.json
+                                              (COMPONENT 由 REGISTRY_COMPONENT 指定)
 
-读侧只需要这一个前缀路径，不需要 CMake 变量：`<prefix>/share/astra/types/index.json`，然后按索引
-取 `<prefix>/share/astra/types/<stem>/<mangled>.json`。
+**一个消息包一个目录**：每次调用都只写自己那一个 `index.json`，安装期不再有多条规则抢同一个目标
+路径的问题（`PACKAGE` 由 `INSTALL_REGISTRY` 强制要求）。`REGISTRY_COMPONENT` 决定它随哪个 `.deb`
+走——消息包写自己的名字（`astra_std_msgs` 的注册表在 `astra-std-msgs.deb` 里），不写时默认
+`astra_idl`，给 `examples` 这类不是模块的消息包。
 
-**限制：一个安装前缀只有一份 `index.json`。** 每次 `astra_generate_idl_types()` 都会写索引，
-安装期多条规则写同一个目标路径时只有一份能落地；最终是哪一份取决于安装顺序与文件时间戳
-（CMake 的 `Up-to-date` 判定会让"后写覆盖先前"不成立，实测是先生效的那份留下）。类型文件本身
-内容相同、不会冲突，但索引可能漏掉另一批类型。因此：
-
-- 一个前缀应只由**一个**目标拥有注册表（随包的消息定义，例如 `examples/CMakeLists.txt` 的
-  `astra_example_idl_msgs`）；测试目标生成注册表只为测试自己用。
-- 多个消息包要共存时，必须先合并成一次调用（或由打包方合并索引），否则索引会漏掉另一批类型——
-  产物在磁盘上、但消费方查不到。
+读侧同样只需要前缀路径，不需要 CMake 变量：扫描 `<prefix>/share/astra/types/*/index.json`，按各包
+索引里的相对路径取类型文件，并**合并**成一张表。这也是"注册表按声明包切分"的另一半：一个包的
+索引可以只描述自己的类型，因为跨包引用由合并补齐，而不是由每个包重复描述一遍（§10.2）。
 
 ### 10.6 测试
 
 | CTest | 内容 |
 |---|---|
-| `astra_idl.type_registry` | 用 `examples/idl/status.idl` 生成后：`types/index.json` 的 `schema_version = 1`、9 个类型、路径为 `status/<mangled>.json` 且文件都在；`DeviceInfo` 的 8 个成员与契约一致（`core_usage_percent` = `sequence` + `element_kind = float32` + `bound = -1`）；`StatusSnapshot.device` = `struct` + `type = aos::status::msg::DeviceInfo`，`DiskInfoList.disks` 同理；`annotated.idl` 的 `demo::Color` 带 `underlying = int32` 与 `RED`/`GREEN`/`BLUE`；`MatchesTheCompiledSchemaTable` 把 JSON 与编进目标的 `TypeDescriptor` 逐成员比对（§10.3 第 3 条） |
+| `astra_idl.type_registry` | 用 `examples/idl/status.idl` 生成后：`types/index.json` 的 `schema_version = 1`、9 个类型、路径为 `status/<mangled>.json` 且文件都在；`DeviceInfo` 的 8 个成员与契约一致（`core_usage_percent` = `sequence` + `element_kind = float32` + `bound = -1`）；`StatusSnapshot.device` = `struct` + `type = aos::status::msg::DeviceInfo`，`DiskInfoList.disks` 同理；`annotated.idl` 的 `demo::Color` 带 `underlying = int32` 与 `RED`/`GREEN`/`BLUE`；`MatchesTheCompiledSchemaTable` 把 JSON 与编进目标的 `TypeDescriptor` 逐成员比对（§10.3 第 3 条）；`ListsOnlyTheTypesTheInputsDeclare` 钉住包边界（§10.2）：只列 `probe_main.idl` 时索引只有本次声明的 `probe::main::Payload`（被 `#include` 的 `probe::base::Header` 既无条目也无目录，但它的头与 schema 表照样生成），两个文件都列为输入时两个类型各出现在自己声明文件对应的目录下 |
 
 `astra_idl.idl_golden` / `astra_idl.idl_frontend` 的输出计数与文件集合也随注册表一起更新：
 一次运行写出的文件是"每类型头 + 每输入 `_types.cc` + 每输入 `_type_support.cc` + 每类型 JSON + `index.json`"。

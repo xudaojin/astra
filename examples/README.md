@@ -6,10 +6,10 @@
 
 | 文件 | 说明 |
 |---|---|
-| `src/publisher.cc` | 继承 `astra::Node` 的发布节点：100 ms 墙钟定时器向 `chatter` 发 `astra::demo::strings::StringData` |
+| `src/publisher.cc` | 继承 `astra::Node` 的发布节点：100 ms 墙钟定时器向 `chatter` 发 `astra::demo::strings::String` |
 | `src/subscriber.cc` | 继承 `astra::Node` 的订阅节点：收到后打印 |
 | `readme_example.cc` | 与 `astra_rclcpp/README.md` §4 那段片段逐字一致的程序 |
-| `idl/std_string.idl` | `astra::demo::strings::StringData` —— std_msgs/String 的对应物 |
+| `idl/std_string.idl` | `astra::demo::strings::String` —— std_msgs/String 的对应物 |
 | `idl/vehicle_state.idl` | README 片段使用的消息 `astra::msg::VehicleState` |
 | `idl/status.idl` | 车辆状态上报的消息集：9 个 struct + 聚合帧 `StatusSnapshot` |
 | `src/status_publisher.cc` | **系统状态**发布端：1 Hz 把六路状态（设备/内存/GPU/磁盘/网络/负载）合成的一帧发出去 |
@@ -23,7 +23,7 @@
 `astra_idl` 生成的 C++ 类型就是 ROS 2 那种结构体（docs/08-type-model.md §3）：
 
 ```cpp
-astra::demo::strings::StringData message;
+astra::demo::strings::String message;
 message.data = "Hello, ASTRA! message #0";          // 成员赋值，不是 set_data()
 ALOGI << message.data;                                              // 读成员，不是 data()
 
@@ -37,11 +37,11 @@ uplink.ip_addresses.push_back("192.168.9.40");                 // sequence<strin
 没有 setter/getter，也没有 `mutable_xxx()`/`add_xxx()`：字段就是成员，`sequence<T>` 就是 `std::vector<T>`。
 这是 D18 承认的用户可见破坏性变化（docs/08 §3.1），examples 在 S5 统一改写成这个形状。
 
-## `String` 为什么叫 `StringData`
+## `String` 为什么叫 `_String`（生成的类型名是 `String`）
 
 `std_msgs/msg/String` 的对应物在 IDL 里**不能**叫 `String`：IDL 关键字大小写不敏感，`string` 是内置类型，
 `struct String` 会被 idlc 直接拒绝（docs/07-idl-first-roadmap.md §4.1）。所以类型名是
-`astra::demo::strings::StringData`，命名空间仍是 `astra::demo::strings`。
+`astra::demo::strings::String`，命名空间仍是 `astra::demo::strings`。
 
 外部消费者示例踩的是同一个坑的另一个关键字：`sequence` 也是 IDL 关键字，所以
 `SensorSample.sequence` 叫 `sequence_number`（见 `external_consumer/idl/sensor.idl`）。
@@ -68,7 +68,7 @@ astra_generate_idl_types(TARGET astra_example_idl_msgs
 - `INSTALL_REGISTRY`：类型注册表装到 `<prefix>/share/astra/types/astra_examples`，工具可以不链接生成类型
   就解码载荷（docs/09-type-registry.md §2）。
 - 生成头一个类型一个文件，文件名是全限定名的 `::` 换成 `_`：
-  `astra::demo::strings::StringData` → `astra_demo_strings_StringData.hpp`。
+  `astra::demo::strings::String` → `astra_demo_strings_String.hpp`。
 
 ## 运行（两个终端，**不需要设置任何环境变量**）
 

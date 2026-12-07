@@ -79,10 +79,12 @@ __all__ = [
     "exchange",
     "lock_path",
     "log_path",
+    "log_tail",
     "probe",
     "serve_main",
     "session",
     "socket_path",
+    "start_and_wait",
     "start_daemon",
     "stop_daemon",
 ]
@@ -94,6 +96,12 @@ DOMAIN_ENV = "ASTRA_DAEMON_DOMAIN_ID"
 BACKEND_ENV = "ASTRA_DAEMON_BACKEND"
 CACHE_ENV = "ASTRA_DAEMON_CACHE_MS"
 SOCKET_ENV = "ASTRA_DAEMON_SOCKET"
+
+#: The flock a starter hands to the daemon it spawns (section 3.8.4). The lock is taken
+#: before the fork and the child keeps that descriptor, so it is never free between "a
+#: start began" and "the daemon holds it": a second start cannot slip in and spawn a
+#: second daemon over the socket of the first.
+LOCK_ENV = "ASTRA_DAEMON_LOCK_FD"
 
 #: Set by a leading --no-daemon, or by the user: any command then answers directly.
 DISABLE_ENV = "ASTRA_NO_DAEMON"
@@ -130,6 +138,21 @@ START_TIMEOUT_MS = 5000
 #: How long "astra daemon stop" waits for the socket to disappear.
 STOP_TIMEOUT_MS = 5000
 
+#: How a waiting start polls the daemon it waits for: the first probe is immediate, then
+#: the interval backs off to the ceiling, so a daemon that is ready in 40 ms is not polled
+#: forty times and one that takes a second is not polled five times.
+WAIT_FIRST_MS = 10
+WAIT_MAXIMUM_MS = 100
+
+#: The read budget of a probe inside that wait: a daemon that accepts a connection and
+#: does not answer one small request inside it is not "starting", it is broken.
+WAIT_PROBE_MS = 500
+
+#: What a failed start quotes of the daemon's log: its last lines, and how much of the
+#: file is read to find them (the log is bounded, a start must not read a megabyte).
+LOG_TAIL_LINES = 10
+LOG_TAIL_BYTES = 4096
+
 #: One heartbeat pump per main loop iteration, and one retry this often while the
 #: discovery channel is not in the graph yet (a daemon may outlive every node).
 PUMP_INTERVAL_MS = 20
@@ -149,6 +172,10 @@ MAXIMUM_REPLY_BYTES = 8 * 1024 * 1024
 #: a resident process must not fill the runtime directory with a vendor warning loop.
 LOG_LIMIT_BYTES = 1024 * 1024
 
+#: The bootstrap of the daemon process. The socket it serves is its one argument: the
+#: daemon is configured through its environment (serve_main, 3.8.4), but a process whose
+#: command line names its socket is one ps(1) or pgrep(1) can find -- and the socket file
+#: cannot answer "how many daemons serve me" when the answer is "more than one".
 _BOOTSTRAP = "from astra_tools.daemon import serve_main\nraise SystemExit(serve_main())"
 
 
@@ -482,11 +509,12 @@ def start_daemon(domain, backend, cache_ms=None, quiet=False, restart=False):
 
     Nothing is waited for: the caller answers its own question directly and the next
     command finds the daemon (section 3.8.4). A start that is already in flight wins --
-    the second process finds the lock taken, or the socket bound, and exits -- and a
-    start that failed is not retried for START_WINDOW_MS, so a broken backend costs one
-    dead process per five seconds instead of one per tab. restart skips that window: a
-    socket nobody answers on says the daemon is gone, which a user asking for a start
-    has already worked out by themselves.
+    the second process finds the lock taken and spawns nothing, because the lock is
+    handed to the child this call spawns and is therefore never free while a daemon is
+    being born -- and a start that failed is not retried for START_WINDOW_MS, so a broken
+    backend costs one dead process per five seconds instead of one per tab. restart skips
+    that window: a socket nobody answers on says the daemon is gone, which a user asking
+    for a start has already worked out by themselves.
     """
     path = socket_path(domain, backend)
     try:
@@ -497,11 +525,13 @@ def start_daemon(domain, backend, cache_ms=None, quiet=False, restart=False):
     lock = lock_path(path)
     descriptor = _claim_start(lock)
     if descriptor is None:
+        # A daemon serves this domain, or another process is starting one: that process
+        # owns the answer, and a second daemon would take the socket from the first.
         return None
     try:
         if not restart and _started_recently(lock):
             return None
-        child = _spawn(path, domain, backend, cache_ms)
+        child = _spawn(path, domain, backend, cache_ms, descriptor)
         _mark_start(lock)
     finally:
         os.close(descriptor)
@@ -509,6 +539,136 @@ def start_daemon(domain, backend, cache_ms=None, quiet=False, restart=False):
         sys.stderr.write("astra: starting astra daemon (domain %d, backend %s)\n"
                          % (int(domain), backend or astra.rcl.DEFAULT_BACKEND_NAME))
     return child.pid
+
+
+def start_and_wait(domain, backend, cache_ms=None, timeout_ms=START_TIMEOUT_MS):
+    """Start the daemon of one domain and wait until it answers (section 3.8.4).
+
+    The start is idempotent and safe to run any number of times at once: the lock of the
+    socket decides who spawns, and a caller that finds it taken waits for the daemon the
+    other one is starting instead of starting a second one over the same socket -- a
+    second daemon unlinks the socket of the first, and a client that connected to that
+    file never hears an answer again.
+
+    The criterion of the wait is an answer, never the socket file: a file whose process
+    is gone is exactly what a start must not mistake for a daemon. Such a file is removed
+    once and the start retried once, so a crashed daemon costs one restart and not a
+    loop.
+
+    Returns (status document, already_running). Raises DaemonError when nothing answers
+    inside timeout_ms, naming the log and quoting its last lines once the spawned process
+    is gone.
+    """
+    path = socket_path(domain, backend)
+    try:
+        _make_directory(os.path.dirname(path))
+    except OSError as failure:
+        raise DaemonError("cannot create %s: %s"
+                          % (os.path.dirname(path), failure.strerror or failure))
+    lock = lock_path(path)
+    deadline = time.monotonic() + max(1, int(timeout_ms)) / 1000.0
+    removed_stale = False
+    while True:
+        document = probe(path, WAIT_PROBE_MS)
+        if document is not None:
+            return document, True
+        descriptor = _claim_start(lock)
+        if descriptor is None:
+            # A daemon serves this domain, or another start owns the lock: wait for what
+            # that process is bringing up instead of starting a second daemon.
+            document = _wait_for_answer(path, deadline)
+            if document is not None:
+                return document, True
+            raise DaemonError(_start_failure(path, domain, timeout_ms, None, lock))
+        child = None
+        try:
+            document = probe(path, WAIT_PROBE_MS)  # it may have answered meanwhile
+            if document is not None:
+                return document, True
+            if not removed_stale and os.path.exists(path):
+                # The file is there and nobody answers on it: its daemon is gone, so it
+                # is removed here and the start retried once (removed_stale bounds it).
+                removed_stale = True
+                _remove_stale_socket(path)
+                continue
+            child = _spawn(path, domain, backend, cache_ms, descriptor)
+            _mark_start(lock)
+        finally:
+            os.close(descriptor)
+        document = _wait_for_answer(path, deadline, child)
+        if document is not None:
+            return document, False
+        raise DaemonError(_start_failure(path, domain, timeout_ms, child, lock))
+
+
+def _answers(path, timeout_ms=WAIT_PROBE_MS):
+    """True when a daemon answers a ping on path: the wait of a start asks nothing else.
+
+    A ping is the cheapest question the protocol has, and a daemon answers it only once
+    it serves: a socket file answers nothing, which is exactly the state a start must not
+    mistake for a daemon.
+    """
+    try:
+        _exchange(path, {"op": "ping"}, timeout_ms)
+    except (DaemonUnavailable, DaemonError):
+        return False
+    return True
+
+
+def _wait_for_answer(path, deadline, child=None):
+    """The status document once the daemon answers, or None at the deadline.
+
+    The criterion is an answer, not the socket file: that file says "up" for a daemon
+    that is already dead, which is the state a start exists to recover from. A ping says
+    "up", and the status document is then fetched once, for the report.
+    """
+    delay = WAIT_FIRST_MS / 1000.0
+    while True:
+        if _answers(path):
+            document = probe(path, WAIT_PROBE_MS)
+            if document is not None:
+                return document
+        if child is not None and child.poll() is not None:
+            # The process this start spawned is gone: nothing will answer, and its log
+            # holds the reason (the caller quotes it).
+            return probe(path, WAIT_PROBE_MS)
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            return None
+        time.sleep(min(delay, remaining))
+        delay = min(delay * 1.5, WAIT_MAXIMUM_MS / 1000.0)
+
+
+def _start_failure(path, domain, timeout_ms, child, lock):
+    """The message of a start that ran out of time: the log a user diagnoses it with."""
+    lines = ["the daemon of domain %d did not answer within %d ms; its log is %s"
+             % (int(domain), int(timeout_ms), log_path(path))]
+    if child is None:
+        lines.append("%s is held by another start, which brought no daemon up" % lock)
+    elif child.poll() is None:
+        lines.append("the process this start spawned (pid %d) is still running"
+                     % child.pid)
+    else:
+        lines.append("the process this start spawned exited with status %s"
+                     % child.returncode)
+    tail = log_tail(log_path(path))
+    if tail:
+        lines.append("the last %d line(s) of its log:" % len(tail))
+        lines.extend("    " + line for line in tail)
+    return "\n".join(lines)
+
+
+def log_tail(path, lines=LOG_TAIL_LINES):
+    """The last lines a daemon wrote into its log (bounded read, empty when none)."""
+    try:
+        with open(path, "rb") as handle:
+            handle.seek(0, os.SEEK_END)
+            handle.seek(max(0, handle.tell() - LOG_TAIL_BYTES))
+            text = handle.read().decode("utf-8", "replace")
+    except OSError:
+        return []
+    kept = [line for line in text.splitlines() if line.strip()]
+    return kept[-max(1, int(lines)):]
 
 
 def _claim_start(lock):
@@ -554,14 +714,40 @@ def _mark_start(lock):
         pass
 
 
-def _spawn(path, domain, backend, cache_ms):
-    """Fork the daemon of one domain; its stdout and stderr go to the log."""
+def _adopt_lock(lock):
+    """The lock a daemon serves under: the one its starter handed over, else its own.
+
+    The handed-over descriptor is the open file description the starter locked, so the
+    lock never lapses between the fork and the daemon's exit; a daemon started by hand
+    (no starter, no variable) claims the file itself.
+    """
+    text = os.environ.pop(LOCK_ENV, "")
+    if text:
+        try:
+            descriptor = int(text, 10)
+            os.fstat(descriptor)
+        except (ValueError, OSError):
+            pass
+        else:
+            return descriptor
+    return _claim_start(lock)
+
+
+def _spawn(path, domain, backend, cache_ms, lock=None):
+    """Fork the daemon of one domain; its stdout and stderr go to the log.
+
+    lock is the flock this start already holds: the child inherits that descriptor and
+    keeps it for its whole life, which is what makes "who spawns the daemon" a decision
+    taken once instead of a window two starts can both win (section 3.8.4).
+    """
     environment = dict(os.environ)
     environment[DOMAIN_ENV] = str(int(domain))
     environment[BACKEND_ENV] = backend or ""
     environment[SOCKET_ENV] = path
     if cache_ms is not None:
         environment[CACHE_ENV] = str(int(cache_ms))
+    if lock is not None:
+        environment[LOCK_ENV] = str(lock)
     environment["PYTHONPATH"] = _python_path()
     log = log_path(path)
     try:
@@ -571,10 +757,11 @@ def _spawn(path, domain, backend, cache_ms):
         pass
     descriptor = os.open(log, os.O_CREAT | os.O_WRONLY | os.O_APPEND, 0o600)
     try:
-        return subprocess.Popen([sys.executable, "-c", _BOOTSTRAP],
+        return subprocess.Popen([sys.executable, "-c", _BOOTSTRAP, path],
                                 env=environment, stdin=subprocess.DEVNULL,
                                 stdout=descriptor, stderr=descriptor,
-                                start_new_session=True, close_fds=True)
+                                start_new_session=True, close_fds=True,
+                                pass_fds=() if lock is None else (lock,))
     except OSError as failure:
         raise DaemonError("cannot start the daemon: %s" % (failure.strerror or failure))
     finally:
@@ -625,8 +812,11 @@ def stop_daemon(path, timeout_ms=STOP_TIMEOUT_MS):
     """Stop the daemon of one socket; returns (pid, stopped).
 
     A daemon that answers reports its pid before it goes, and the socket file is the
-    signal that it really went. A daemon that no longer answers leaves only a socket
-    file, which is removed here so the next command starts a fresh one (section 3.8.1).
+    first sign that it went; the process is the second, and it is what "stopped" means.
+    A daemon tears its context, its node and its socket down in that order, so a caller
+    that asserts on a stopped daemon -- a test, the tab that restarts it -- must not be
+    handed a process that is still there. A daemon that no longer answers leaves only a
+    socket file, which is removed here so the next command starts a fresh one (3.8.1).
     """
     document = probe(path)
     if document is None:
@@ -638,22 +828,58 @@ def stop_daemon(path, timeout_ms=STOP_TIMEOUT_MS):
     except (DaemonUnavailable, DaemonError):
         pass
     deadline = time.monotonic() + max(0, timeout_ms) / 1000.0
-    while time.monotonic() < deadline:
-        if not os.path.exists(path):
-            return pid, True
+    while time.monotonic() < deadline and os.path.exists(path):
         time.sleep(0.01)
-    if isinstance(pid, int) and pid > 0:
+    if not _wait_gone(pid, 2.0):
         try:
             os.kill(pid, signal.SIGTERM)
         except OSError:
             pass
-        deadline = time.monotonic() + 1.0
-        while time.monotonic() < deadline:
-            if not os.path.exists(path):
-                return pid, True
-            time.sleep(0.01)
-    _remove_stale_socket(path)
-    return pid, not os.path.exists(path)
+        if not _wait_gone(pid, 2.0):
+            try:
+                os.kill(pid, signal.SIGKILL)
+            except OSError:
+                pass
+            _wait_gone(pid, 1.0)
+    if not _alive(pid):
+        _remove_stale_socket(path)
+    return pid, not os.path.exists(path) and not _alive(pid)
+
+
+def _alive(pid):
+    """True while that process runs; a process that exited but was not reaped is gone.
+
+    A daemon is spawned in a session of its own and is nobody's child, so kill(pid, 0)
+    answers ESRCH once it exits; a daemon that IS somebody's child stays a zombie until
+    it is reaped, and a zombie is gone for every purpose of this module (section 3.8.1).
+    """
+    if not isinstance(pid, int) or pid <= 0:
+        return False
+    try:
+        os.kill(pid, 0)
+    except OSError:
+        return False
+    try:
+        with open("/proc/%d/stat" % pid, "rb") as handle:
+            text = handle.read()
+    except OSError:
+        return True
+    try:
+        return text.rsplit(b")", 1)[1].split()[0] != b"Z"
+    except IndexError:
+        return True
+
+
+def _wait_gone(pid, timeout_s):
+    """Wait until that process is gone; True once it is (a pid of None is gone)."""
+    if not isinstance(pid, int) or pid <= 0:
+        return True
+    deadline = time.monotonic() + max(0.0, float(timeout_s))
+    while _alive(pid):
+        if time.monotonic() >= deadline:
+            return False
+        time.sleep(0.01)
+    return True
 
 
 # -------------------------------------------------------------------- service
@@ -670,7 +896,7 @@ class Server(object):
     __slots__ = ("_path", "_domain_id", "_backend", "_cache_ms", "_cache", "_started_ms",
                  "_context", "_node", "_subscription", "_schemas", "_heartbeat_type",
                  "_heartbeat_error", "_heartbeats", "_last_probe_ms", "_table", "_running",
-                 "_lock", "_listener")
+                 "_lock", "_listener", "_bound")
 
     def __init__(self, path, domain, backend, cache_ms):
         self._path = path
@@ -691,6 +917,7 @@ class Server(object):
         self._running = True
         self._lock = None
         self._listener = None
+        self._bound = False
 
     # -- lifecycle ------------------------------------------------------------
 
@@ -698,9 +925,13 @@ class Server(object):
         """Bind, open the domain and answer until a shutdown request or a signal."""
         try:
             _make_directory(os.path.dirname(self._path) or ".")
-            self._lock = _claim_start(lock_path(self._path))
+            # The lock is what "one daemon per (domain, backend)" means: a daemon whose
+            # starter took it inherits that descriptor, one started by hand claims it
+            # here.
+            self._lock = _adopt_lock(lock_path(self._path))
             if self._lock is None:
-                # Another daemon of this domain is alive or starting: it serves.
+                # Another daemon of this domain is alive or starting: it serves this
+                # socket, and this process leaves without touching it.
                 return 0
             self._listener = self._bind()
             if self._listener is None:
@@ -718,6 +949,7 @@ class Server(object):
         return 0
 
     def _bind(self):
+        # The lock is held, so a file still at that path belongs to a daemon that is gone.
         _remove_stale_socket(self._path)
         listener = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
         try:
@@ -726,6 +958,7 @@ class Server(object):
             self._log("cannot bind %s: %s" % (self._path, failure.strerror or failure))
             listener.close()
             return None
+        self._bound = True
         try:
             os.chmod(self._path, 0o600)
         except OSError:
@@ -772,20 +1005,20 @@ class Server(object):
             except OSError:
                 pass
             self._listener = None
-        # The socket file is the presence of the daemon: it goes with the process (3.8.1).
-        _remove_stale_socket(self._path)
+        # The socket file is the presence of the daemon: the one this process bound goes
+        # with it (3.8.1). A daemon that never bound one removes nothing.
+        if self._bound:
+            _remove_stale_socket(self._path)
+            self._bound = False
         if self._lock is not None:
             try:
                 os.close(self._lock)
             except OSError:
                 pass
             self._lock = None
-            # The lock only serializes starts, so it goes too; the log stays, it is what
-            # a failed start is diagnosed with (section 3.8.1).
-            try:
-                os.unlink(lock_path(self._path))
-            except OSError:
-                pass
+            # The lock file stays: unlinking it would leave the process that waited on
+            # this inode and the one that creates a new file both holding "the" lock.
+            # The log stays too, it is what a failed start is diagnosed with (3.8.1).
 
     def _log(self, message):
         sys.stderr.write("%s astra daemon: %s\n"

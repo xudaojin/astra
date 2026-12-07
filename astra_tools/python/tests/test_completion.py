@@ -48,7 +48,7 @@ import tempfile
 import time
 import unittest
 
-from daemon_support import stop_daemons
+from daemon_support import stop_daemons, stop_stray_fixtures
 
 TESTS_DIRECTORY = os.path.dirname(os.path.abspath(__file__))
 ASTRA_TOOLS_DIRECTORY = os.path.dirname(os.path.dirname(TESTS_DIRECTORY))
@@ -66,8 +66,22 @@ EMPTY_DOMAIN = 135
 DISCOVERY_CEILING_SECONDS = 10.0
 
 #: What one tab may cost in a domain that holds nothing (section 5: a tab that waits
-#: is worse than a tab that offers nothing).
-EMPTY_DOMAIN_CEILING_SECONDS = 0.5
+#: is worse than a tab that offers nothing). The ceiling is loose because the first tab
+#: of a burst opens the domain itself -- measured 0.40~0.45 s here, of which the query
+#: is milliseconds -- and a ceiling has to hold on a loaded machine; what it still
+#: catches is the failure it exists for, an unusable ASTRA_COMPLETE_BUDGET_MS being
+#: believed (99999 ms would make that tab take a minute and a half).
+EMPTY_DOMAIN_CEILING_SECONDS = 1.0
+
+
+def setUpModule():
+    """Clear the domains of this file of the fixtures of an earlier, interrupted run.
+
+    The publisher fixture of a run ctest killed keeps publishing into its domain, and
+    this run then counts its topics twice. The domains below are this file's own
+    (docs/design/astra_tools.md, the domain table at its end).
+    """
+    stop_stray_fixtures((COMPLETION_DOMAIN, EMPTY_DOMAIN, BudgetCase.NODE_DOMAIN))
 
 
 def tearDownModule():
@@ -249,7 +263,7 @@ class DynamicCase(_DomainCase):
                             self.topic[:20])
         self.assertEqual([self.topic], found)
 
-    def testAnEmptyDomainAnswersNothingInHalfASecond(self):
+    def testAnEmptyDomainAnswersNothingWithoutWaiting(self):
         started = time.monotonic()
         completed = _complete(self.tool, ("topic", "echo", "--domain-id",
                                           str(EMPTY_DOMAIN), ""), self.env)
@@ -312,11 +326,14 @@ class BashCase(_DomainCase):
             self.assertEqual(0, completed.returncode, completed.stderr)
             found = [line for line in completed.stdout.splitlines()
                      if line.startswith("CANDIDATE:")]
-            if found:
+            # No candidate at all is what a graph that has not caught up answers (the
+            # direct path has a 250 ms budget), so the wait is for the prefix to narrow
+            # to the topic -- not for any line, which an empty answer also prints.
+            if found == ["CANDIDATE:" + self.topic]:
                 break
             self.assertLess(time.monotonic(), deadline,
-                            "the script never offered %s for the prefix; it printed:\n%s"
-                            % (self.topic, completed.stdout))
+                            "the script never narrowed %r to %s; it printed:\n%s"
+                            % (self.topic[:20], self.topic, completed.stdout))
             time.sleep(0.2)
         self.assertEqual(["CANDIDATE:" + self.topic], found)
 

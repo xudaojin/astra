@@ -291,6 +291,19 @@ namespace astra
                 std::map<std::string, std::string> index;
                 for (const TypeModel& type : model.types)
                 {
+                    // One registry per message package describes what that package
+                    // declares. A type this run only pulled in through #include is
+                    // described by the registry of the package that declares it, and a
+                    // reader resolves it by merging the registries of the packages it has
+                    // installed (astra_rclpy.registry does exactly that), so writing it
+                    // here too would describe one type twice and make every merge warn
+                    // (docs/09-type-registry.md §2). The descriptor and the header of such
+                    // a type are unaffected: they are still generated from the input that
+                    // pulled it in, which is what keeps a cross package member compiling.
+                    if (!type.declared_in_input)
+                    {
+                        continue;
+                    }
                     if (type.owner >= model.inputs.size())
                     {
                         *error = "type '" + type.full_name + "' has no owning .idl in this run";
