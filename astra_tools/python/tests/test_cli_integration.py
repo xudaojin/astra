@@ -1,0 +1,610 @@
+# ==============================================================================
+# Copyright 2026 The Waytous Authors. All Rights Reserved.
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+# http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+#
+# @author  xudaojin
+# @email   xudaojin@waytous.com
+# @date    2026-12-07
+# ==============================================================================
+
+"""Process level tests of `astra topic` and `astra node` (docs/design/astra_tools.md section 6).
+
+Every case forks the installed entry point, so what is asserted is the contract a
+script sees: exit codes, stdout records, stderr diagnostics. The publishers the
+readers talk to are separate processes of the domain, which is what proves the
+tools observe somebody else instead of their own objects.
+
+The environment supplies the paths CTest configured:
+
+  ASTRA_TOOLS_ASTRA                          the one entry point (bin/astra)
+  ASTRA_TOOLS_FIXTURE                        the rclcpp fixture (heartbeat + IDL Chatter)
+  ASTRA_TOOLS_CODEC_FIXTURE                  the C++ codec fixture (payload + values)
+  ASTRA_TOOLS_TEST_REGISTRY                  the registry fixture root to install
+"""
+
+import json
+import os
+import shutil
+import signal
+import subprocess
+import sys
+import tempfile
+import time
+import unittest
+
+from daemon_support import stop_daemons
+
+TESTS_DIRECTORY = os.path.dirname(os.path.abspath(__file__))
+TYPE_NAME = "astra::tools::test::Sample"
+SCHEMA_HASH = "0123456789abcdef0123456789abcdef"
+
+#: The discovery channel and its type (astra_rclcpp/idl/graph.idl,
+#: docs/design/astra_rclcpp.md 3.10). The node cases assert endpoint type names
+#: decoded out of it, so the names are spelled out here.
+HEARTBEAT_TYPE_NAME = "astra::graph::msg::NodeState"
+ENDPOINT_TYPE_NAME = "astra::graph::msg::Endpoint"
+CHATTER_TYPE_NAME = "astra::fixture::Chatter"
+
+#: One domain per fixture process: ctest may run the classes concurrently.
+CODEC_DOMAIN = 131
+NODE_DOMAIN = 132
+KILL_DOMAIN = 133
+
+
+def tearDownModule():
+    """Stop the daemons these domains started: a test run leaves no resident process.
+
+    Every dynamic command here answers through the daemon when it can, and a daemon
+    stays up by design (docs/design/astra_tools.md 3.8), so the file that started them
+    stops them.
+    """
+    tool = os.environ.get("ASTRA_TOOLS_ASTRA")
+    if not tool or not os.path.exists(tool):
+        return
+    stop_daemons(tool, dict(os.environ), (CODEC_DOMAIN, NODE_DOMAIN, KILL_DOMAIN))
+
+
+def _required(name):
+    value = os.environ.get(name)
+    if not value or not os.path.exists(value):
+        raise unittest.SkipTest("%s is not configured" % name)
+    return value
+
+
+def _run(argv, env=None, timeout=120):
+    return subprocess.run(argv, env=env, capture_output=True, text=True, timeout=timeout)
+
+
+def _start(command, env):
+    """Start a fixture process and wait for the line it prints once it publishes."""
+    process = subprocess.Popen(command, env=env, stdout=subprocess.PIPE,
+                               stderr=subprocess.PIPE, text=True)
+    deadline = time.monotonic() + 60
+    while time.monotonic() < deadline:
+        line = process.stdout.readline()
+        if line:
+            if line.startswith("ready"):
+                return process, line
+            continue
+        if process.poll() is not None:
+            break
+    error = process.stderr.read() if process.poll() is not None else ""
+    _stop(process)
+    raise AssertionError("the fixture did not become ready: %s" % error)
+
+
+def _stop(process):
+    if process.poll() is not None:
+        return
+    process.send_signal(signal.SIGTERM)
+    try:
+        process.wait(timeout=20)
+    except subprocess.TimeoutExpired:
+        process.kill()
+        process.wait(timeout=20)
+
+
+
+
+#: How long a discovery dependent case keeps looking for the domain to converge.
+#:
+#: One window is not enough on a machine where Fast DDS cannot use shared memory (the
+#: /dev/shm failure sends it to UDP and discovery gets slower than the 1 Hz heartbeat
+#: suggests), so a case retries its command until this ceiling instead of trusting a
+#: single two second look at the graph.
+DISCOVERY_CEILING_SECONDS = 8.0
+
+#: The pause between two attempts. Each attempt polls the graph for its own
+#: --timeout-ms, so this only separates two of those polls.
+RETRY_INTERVAL_SECONDS = 0.1
+
+
+class Attempt(object):
+    """The final run of a retried command, with what the retries cost.
+
+    It answers returncode/stdout/stderr like a CompletedProcess, so a case reads the
+    same either way, and describe() is the message a failed assertion prints: how many
+    attempts there were, how long they took, and what the graph held when the ceiling
+    passed.
+    """
+
+    __slots__ = ("completed", "attempts", "seconds", "diagnosis")
+
+    def __init__(self, completed, attempts, seconds):
+        self.completed = completed
+        self.attempts = attempts
+        self.seconds = seconds
+        self.diagnosis = ""
+
+    def __getattr__(self, name):
+        return getattr(self.completed, name)
+
+    def describe(self):
+        return ("%d attempt(s) over %.1f s, last exit %s\nstdout:\n%s\nstderr:\n%s\n%s"
+                % (self.attempts, self.seconds, self.completed.returncode,
+                   self.completed.stdout, self.completed.stderr, self.diagnosis))
+
+
+def _message(completed):
+    """The assertion message of a command that had to succeed."""
+    describe = getattr(completed, "describe", None)
+    return describe() if describe else completed.stderr
+
+
+def _run_until(argv, env, probe=None, accepts=None):
+    """Run @a argv until it is accepted or DISCOVERY_CEILING_SECONDS passes.
+
+    @a accepts decides what "accepted" means (exit code 0 by default), so a case that
+    expects a specific failure still retries: a domain that has not converged produces a
+    different failure than the one the case is about.
+    """
+    ok = accepts if accepts is not None else (lambda completed: completed.returncode == 0)
+    started = time.monotonic()
+    attempts = 0
+    while True:
+        attempts += 1
+        completed = _run(argv, env=env)
+        elapsed = time.monotonic() - started
+        if ok(completed) or elapsed >= DISCOVERY_CEILING_SECONDS:
+            attempt = Attempt(completed, attempts, elapsed)
+            if not ok(completed) and probe is not None:
+                attempt.diagnosis = "graph at that moment: %s" % probe()
+            return attempt
+        time.sleep(RETRY_INTERVAL_SECONDS)
+
+
+class RegistryPrefix(object):
+    """A temporary install prefix carrying the registry fixture.
+
+    Nothing depends on what the machine has installed: the tests install their own
+    registry the way the generator does, one directory per message package.
+    """
+
+    def __init__(self, root):
+        self._root = root
+
+    def install(self):
+        types_root = os.path.join(self._root, "share", "astra", "types")
+        source = os.environ.get("ASTRA_TOOLS_TEST_REGISTRY")
+        if not source or not os.path.isdir(source):
+            raise unittest.SkipTest("ASTRA_TOOLS_TEST_REGISTRY is not configured")
+        for package in sorted(os.listdir(source)):
+            package_dir = os.path.join(source, package)
+            if os.path.isdir(package_dir):
+                shutil.copytree(package_dir, os.path.join(types_root, package))
+        return types_root
+
+
+def registry_roots(prefix_root):
+    """ASTRA_TYPE_REGISTRY_DIR for one case: the fixture registry plus the heartbeat one.
+
+    The heartbeat is an IDL type of astra_rclcpp, so a node case needs the registry that
+    module installs next to the fixture registry; the reader merges every root it is
+    given (docs/09-type-registry.md section 2), which is what makes the two packages
+    coexist instead of one replacing the other.
+    """
+    roots = [prefix_root]
+    heartbeat = os.environ.get("ASTRA_TOOLS_HEARTBEAT_REGISTRY")
+    if not heartbeat:
+        raise unittest.SkipTest("ASTRA_TOOLS_HEARTBEAT_REGISTRY is not configured")
+    roots.append(heartbeat)
+    return os.pathsep.join(roots)
+
+
+class TopicCommandCase(unittest.TestCase):
+    """`astra topic` against publishers of the codec fixture's payload."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.tool = _required("ASTRA_TOOLS_ASTRA")
+        codec = _required("ASTRA_TOOLS_CODEC_FIXTURE")
+        cls.directory = tempfile.mkdtemp(prefix="astra-tools-topic-")
+        completed = _run([codec, "--emit", cls.directory])
+        if completed.returncode != 0:
+            raise unittest.SkipTest("the codec fixture failed: %s" % completed.stderr)
+        cls.env = dict(os.environ,
+                       ASTRA_TYPE_REGISTRY_DIR=registry_roots(RegistryPrefix(cls.directory).install()))
+        cls.topic = "/astra_tools/codec"
+        cls.publisher, cls.ready = _start(
+            [sys.executable, os.path.join(TESTS_DIRECTORY, "publish_fixture.py"),
+             "--topic", cls.topic, "--type-name", TYPE_NAME, "--schema-hash", SCHEMA_HASH,
+             "--payload", os.path.join(cls.directory, "payload.bin"),
+             "--domain-id", str(CODEC_DOMAIN), "--rate-hz", "20"], cls.env)
+        # A second topic of the same domain: "hz a b" and "type a b" answer per topic, and
+        # two publishers are what proves each name is resolved instead of repeated.
+        cls.second_topic = "/astra_tools/codec2"
+        cls.second_publisher, _ = _start(
+            [sys.executable, os.path.join(TESTS_DIRECTORY, "publish_fixture.py"),
+             "--topic", cls.second_topic, "--type-name", TYPE_NAME, "--schema-hash", SCHEMA_HASH,
+             "--payload", os.path.join(cls.directory, "payload.bin"),
+             "--domain-id", str(CODEC_DOMAIN), "--rate-hz", "20"], cls.env)
+
+    @classmethod
+    def tearDownClass(cls):
+        _stop(cls.second_publisher)
+        _stop(cls.publisher)
+        shutil.rmtree(cls.directory, ignore_errors=True)
+
+    def _graph(self):
+        """What the graph holds right now; the first question a failure asks."""
+        completed = _run([self.tool, "topic", "list", "--json",
+                          "--domain-id", str(CODEC_DOMAIN), "--timeout-ms", "1500"],
+                         env=self.env)
+        return completed.stdout.strip() or completed.stderr.strip() or "(no output)"
+
+    def _topic(self, *arguments, **options):
+        """One topic command; @a once opts out of the retries (for the negative cases)."""
+        argv = [self.tool, "topic"] + list(arguments) + ["--domain-id", str(CODEC_DOMAIN)]
+        if options.get("once"):
+            return _run(argv, env=self.env)
+        return _run_until(argv, self.env, self._graph, options.get("accepts"))
+
+
+    def testListReportsTheTopicAndItsEndpointCount(self):
+        completed = self._topic("list", "--timeout-ms", "2000")
+        self.assertEqual(completed.returncode, 0, _message(completed))
+        self.assertIn("TOPIC", completed.stdout)
+        self.assertIn(self.topic, completed.stdout)
+        self.assertIn(TYPE_NAME, completed.stdout)
+        self.assertRegex(completed.stdout, r"\n%s\s+%s\s+1\s+0" % (self.topic, TYPE_NAME))
+
+    def testListVerbosePrintsTheSchemaHash(self):
+        completed = self._topic("list", "--verbose", "--timeout-ms", "2000")
+        self.assertEqual(completed.returncode, 0, _message(completed))
+        self.assertIn("SCHEMA", completed.stdout)
+        self.assertIn(SCHEMA_HASH, completed.stdout)
+
+    def testListJsonIsOneDocument(self):
+        completed = self._topic("list", "--json", "--timeout-ms", "2000")
+        self.assertEqual(completed.returncode, 0, _message(completed))
+        document = json.loads(completed.stdout)
+        entry = [topic for topic in document["topics"] if topic["name"] == self.topic][0]
+        self.assertEqual(entry["type_name"], TYPE_NAME)
+        self.assertEqual(entry["schema"], SCHEMA_HASH)
+        self.assertEqual(entry["publishers"], 1)
+        self.assertEqual(entry["subscribers"], 0)
+
+    def testInfoReportsTypeSchemaAndCounts(self):
+        completed = self._topic("info", self.topic)
+        self.assertEqual(completed.returncode, 0, _message(completed))
+        self.assertIn("Type", completed.stdout)
+        self.assertIn(TYPE_NAME, completed.stdout)
+        self.assertIn("Schema", completed.stdout)
+        self.assertIn(SCHEMA_HASH, completed.stdout)
+        self.assertIn("Publisher count", completed.stdout)
+        self.assertIn("pub  ", completed.stdout)
+
+    def testEchoPrintsDecodedYamlByDefault(self):
+        completed = self._topic("echo", self.topic, "--count", "2", "--timeout-ms", "5000")
+        self.assertEqual(completed.returncode, 0, _message(completed))
+        self.assertEqual(completed.stdout.count("text: frame-7"), 2)
+        self.assertIn("count: 42", completed.stdout)
+        self.assertIn("- model: sda", completed.stdout)
+        self.assertIn("note: unit-test", completed.stdout)
+        self.assertIn("missing: null", completed.stdout)
+        self.assertNotIn("hex", completed.stdout)
+        self.assertNotIn("bytes", completed.stdout)
+
+    def testEchoFieldSelectsOneNestedValue(self):
+        completed = self._topic("echo", self.topic, "--count", "1", "--field", "devices.0.model")
+        self.assertEqual(completed.returncode, 0, _message(completed))
+        self.assertEqual(completed.stdout.strip(), "sda")
+
+    def testEchoJsonCarriesTheDecodedMessage(self):
+        completed = self._topic("echo", self.topic, "--count", "1", "--json", "--no-arrived")
+        self.assertEqual(completed.returncode, 0, _message(completed))
+        document = json.loads(completed.stdout.splitlines()[0])
+        self.assertEqual(document["type_name"], TYPE_NAME)
+        self.assertEqual(document["message"]["text"], "frame-7")
+        self.assertEqual(document["message"]["devices"][1]["model"], "nvme0n1")
+        self.assertNotIn("arrived", document)
+
+    def testEchoRawPrintsTheEnvelopeAndTheBytes(self):
+        completed = self._topic("echo", self.topic, "--count", "1", "--raw")
+        self.assertEqual(completed.returncode, 0, _message(completed))
+        self.assertIn("bytes", completed.stdout)
+        self.assertIn("hex", completed.stdout)
+        self.assertIn(TYPE_NAME, completed.stdout)
+        self.assertNotIn("text: frame-7", completed.stdout)
+
+    def testEchoWithoutTheTypeInTheRegistryFailsAndSuggestsRaw(self):
+        empty = tempfile.mkdtemp(prefix="astra-tools-empty-")
+        try:
+            env = dict(self.env, ASTRA_TYPE_REGISTRY_DIR=empty)
+            # The registry answer is the expected one; a domain that has not converged yet
+            # answers "not in the domain graph" instead, so the case retries until the
+            # failure it is about shows up.
+            completed = _run_until(
+                [self.tool, "topic", "echo", self.topic, "--count", "1",
+                 "--domain-id", str(CODEC_DOMAIN)], env,
+                self._graph, lambda failed: "--raw" in failed.stderr)
+        finally:
+            shutil.rmtree(empty, ignore_errors=True)
+        self.assertEqual(completed.returncode, 1, _message(completed))
+        self.assertIn("--raw", completed.stderr)
+        self.assertEqual(completed.stdout, "")
+
+    def testHzReportsARate(self):
+        completed = self._topic("hz", self.topic, "--window-ms", "300", "--json")
+        self.assertEqual(completed.returncode, 0, _message(completed))
+        document = json.loads(completed.stdout)
+        entry = document["topics"][0]
+        self.assertEqual(entry["topic"], self.topic)
+        self.assertGreater(entry["samples"], 1)
+        self.assertGreater(entry["rate_hz"], 0.0)
+
+    def testHzOfTwoTopicsPrintsOneRowForEach(self):
+        completed = self._topic("hz", self.topic, self.second_topic, "--window-ms", "300")
+        self.assertEqual(completed.returncode, 0, _message(completed))
+        lines = [line for line in completed.stdout.splitlines() if line.strip()]
+        self.assertEqual(len(lines), 3, completed.stdout)
+        self.assertIn(self.topic, lines[1])
+        self.assertIn(self.second_topic, lines[2])
+
+    def testHzJsonCarriesOneEntryPerTopic(self):
+        completed = self._topic("hz", self.topic, self.second_topic, "--window-ms", "300",
+                                "--json")
+        self.assertEqual(completed.returncode, 0, _message(completed))
+        document = json.loads(completed.stdout)
+        self.assertEqual([entry["topic"] for entry in document["topics"]],
+                         [self.topic, self.second_topic])
+        for entry in document["topics"]:
+            self.assertGreater(entry["samples"], 1)
+            self.assertGreater(entry["rate_hz"], 0.0)
+
+    def testHzOfAnUnknownTopicFails(self):
+        completed = self._topic("hz", "/topic_absent", "--window-ms", "300", once=True)
+        self.assertEqual(completed.returncode, 1)
+        self.assertIn("not in the domain graph", completed.stderr)
+
+    def testTypePrintsTheTypeNameOfOneTopic(self):
+        completed = self._topic("type", self.topic)
+        self.assertEqual(completed.returncode, 0, _message(completed))
+        self.assertEqual(completed.stdout, TYPE_NAME + "\n")
+
+    def testTypePrintsOneLinePerTopic(self):
+        completed = self._topic("type", self.topic, self.second_topic)
+        self.assertEqual(completed.returncode, 0, _message(completed))
+        self.assertEqual(completed.stdout.splitlines(), [TYPE_NAME, TYPE_NAME])
+
+    def testTypeJsonCarriesOneEntryPerTopic(self):
+        completed = self._topic("type", self.topic, self.second_topic, "--json")
+        self.assertEqual(completed.returncode, 0, _message(completed))
+        document = json.loads(completed.stdout)
+        self.assertEqual([entry["name"] for entry in document["topics"]],
+                         [self.topic, self.second_topic])
+        self.assertEqual([entry["type_name"] for entry in document["topics"]],
+                         [TYPE_NAME, TYPE_NAME])
+
+    def testTypeOfAnUnknownTopicFails(self):
+        completed = self._topic("type", "/topic_absent", once=True)
+        self.assertEqual(completed.returncode, 1)
+        self.assertIn("not in the domain graph", completed.stderr)
+
+    def testInfoOfAnUnknownTopicFails(self):
+        completed = self._topic("info", "/topic_absent", once=True)
+        self.assertEqual(completed.returncode, 1)
+        self.assertIn("not in the domain graph", completed.stderr)
+
+    def testEchoOfAnUnknownTopicFails(self):
+        completed = self._topic("echo", "/topic_absent", "--count", "1", once=True)
+        self.assertEqual(completed.returncode, 1)
+        self.assertIn("not in the domain graph", completed.stderr)
+
+    def testUsageErrorsExitWithTwo(self):
+        for arguments in (["echo"], ["info"], ["type"], ["hz"],
+                          ["echo", "--yaml", "--json", self.topic],
+                          ["echo", self.topic, "--count", "0"]):
+            completed = _run([self.tool, "topic"] + arguments, env=self.env)
+            self.assertEqual(completed.returncode, 2, arguments)
+        completed = _run([self.tool, "topic", "list", "--domain-id", "not-a-number"],
+                         env=self.env)
+        self.assertEqual(completed.returncode, 2)
+
+    def testAnUnknownOptionIsAUsageError(self):
+        completed = _run([self.tool, "topic", "list", "--nonsense"], env=self.env)
+        self.assertEqual(completed.returncode, 2)
+        self.assertEqual(completed.stdout, "")
+
+
+class NodeCommandCase(unittest.TestCase):
+    """`astra node` against a real rclcpp node of the domain."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.tool = _required("ASTRA_TOOLS_ASTRA")
+        fixture = _required("ASTRA_TOOLS_FIXTURE")
+        cls.directory = tempfile.mkdtemp(prefix="astra-tools-node-")
+        cls.env = dict(os.environ,
+                       ASTRA_TYPE_REGISTRY_DIR=registry_roots(RegistryPrefix(cls.directory).install()))
+        # A node is created with a bare name; the heartbeat composes "/" + name.
+        cls.node_name = "/pytools_fixture"
+        cls.fixture, ready = _start(
+            [fixture, "--domain-id", str(NODE_DOMAIN), "--node-name", "pytools_fixture",
+             "--topic", "/astra_tools/chatter"], cls.env)
+        cls.pid = int([token for token in ready.split()
+                       if token.startswith("pid=")][0].split("=")[1])
+
+    @classmethod
+    def tearDownClass(cls):
+        _stop(cls.fixture)
+        shutil.rmtree(cls.directory, ignore_errors=True)
+
+    def _nodes(self):
+        """What the heartbeat says right now; the first question a failure asks."""
+        completed = _run([self.tool, "node", "list", "--json",
+                          "--domain-id", str(NODE_DOMAIN), "--timeout-ms", "2000"],
+                         env=self.env)
+        return completed.stdout.strip() or completed.stderr.strip() or "(no output)"
+
+    def _node(self, *arguments, **options):
+        """One node command; @a once opts out of the retries (for the negative cases)."""
+        # A heartbeat is published once a second, so a generous budget keeps the case
+        # about the command's contract instead of about discovery latency.
+        argv = ([self.tool, "node"] + list(arguments)
+                + ["--domain-id", str(NODE_DOMAIN), "--timeout-ms", "4000"])
+        if options.get("once"):
+            return _run(argv, env=self.env)
+        return _run_until(argv, self.env, self._nodes, options.get("accepts"))
+
+
+    def testListShowsTheNodePidAndEndpointCount(self):
+        completed = self._node("list")
+        self.assertEqual(completed.returncode, 0, _message(completed))
+        self.assertIn("NODE", completed.stdout)
+        self.assertIn(self.node_name, completed.stdout)
+        self.assertIn(str(self.pid), completed.stdout)
+        self.assertRegex(completed.stdout, r"%s\s+%d\s+\S+\s+2" % (self.node_name, self.pid))
+
+    def testListJsonCarriesBackendAndDomain(self):
+        completed = self._node("list", "--json")
+        self.assertEqual(completed.returncode, 0, _message(completed))
+        document = json.loads(completed.stdout)
+        entry = [node for node in document["nodes"] if node["name"] == self.node_name][0]
+        self.assertEqual(entry["pid"], self.pid)
+        self.assertEqual(entry["endpoints"], 2)
+        self.assertTrue(entry["backend"])
+        self.assertEqual(entry["domain"], str(NODE_DOMAIN))
+
+    def testInfoReportsBothEndpointKinds(self):
+        completed = self._node("info", self.node_name)
+        self.assertEqual(completed.returncode, 0, _message(completed))
+        self.assertIn("Endpoints", completed.stdout)
+        self.assertIn("pub  ", completed.stdout)
+        self.assertIn("sub  ", completed.stdout)
+        self.assertIn("/astra_tools/chatter", completed.stdout)
+
+    def testInfoReportsEndpointTypeNamesDecodedFromTheHeartbeat(self):
+        """Both endpoint type names are the ones inside the IDL heartbeat (section 3.2)."""
+        completed = self._node("info", self.node_name, "--json")
+        self.assertEqual(completed.returncode, 0, _message(completed))
+        document = json.loads(completed.stdout)
+        reported = {(endpoint["topic"], endpoint["is_publisher"]): endpoint["type_name"]
+                    for endpoint in document["endpoints"]}
+        self.assertEqual(reported, {("/astra_tools/chatter", True): CHATTER_TYPE_NAME,
+                                    ("/astra_tools/chatter", False): CHATTER_TYPE_NAME})
+
+    def testTheHeartbeatTypeIsAnInstalledIdlDocument(self):
+        """The channel is decoded through the registry, so the registry describes it.
+
+        What the node half reads is the document astra_idl_gen wrote for
+        astra_rclcpp/idl/graph.idl: the member names below are the assertion that the
+        tool took them from the installed type and not from a reader of its own.
+        """
+        heartbeat = os.environ.get("ASTRA_TOOLS_HEARTBEAT_REGISTRY")
+        if not heartbeat:
+            self.skipTest("ASTRA_TOOLS_HEARTBEAT_REGISTRY is not configured")
+        from astra_rclpy import registry as astra_registry
+        schema = astra_registry.Registry(directories=[heartbeat]).resolve(HEARTBEAT_TYPE_NAME)
+        self.assertEqual([field["name"] for field in schema["fields"]],
+                         ["name", "namespace_", "host", "pid", "stamp_ns", "endpoints",
+                          "is_alive", "rmw_implementation", "domain"])
+        endpoints = [field for field in schema["fields"] if field["name"] == "endpoints"][0]
+        self.assertEqual(endpoints["kind"], "sequence")
+        self.assertEqual(endpoints["type"], ENDPOINT_TYPE_NAME)
+        self.assertEqual(schema["extensibility"], "appendable")
+
+    def testInfoOfAnUnknownNodeFails(self):
+        completed = self._node("info", "/node_absent", once=True)
+        self.assertEqual(completed.returncode, 1)
+        self.assertIn("no node '/node_absent'", completed.stderr)
+        self.assertIn(self.node_name, completed.stderr)
+
+    def testKillWithoutYesIsAUsageError(self):
+        completed = self._node("kill", self.node_name, once=True)
+        self.assertEqual(completed.returncode, 2, completed.stderr)
+        self.assertIn("--yes", completed.stderr)
+        self.assertIsNone(self.fixture.poll(), "the fixture must still be running")
+
+    def testEchoOfATypeTheRegistryDoesNotDescribeFails(self):
+        tool = _required("ASTRA_TOOLS_ASTRA")
+        completed = _run_until(
+            [tool, "topic", "echo", "/astra_tools/chatter", "--count", "1",
+             "--domain-id", str(NODE_DOMAIN)], self.env,
+            self._nodes, lambda failed: "--raw" in failed.stderr)
+        self.assertEqual(completed.returncode, 1, _message(completed))
+        self.assertIn("--raw", completed.stderr)
+
+    def testEchoRawOfThePayloadStillWorks(self):
+        tool = _required("ASTRA_TOOLS_ASTRA")
+        completed = _run_until(
+            [tool, "topic", "echo", "/astra_tools/chatter", "--count", "1", "--raw",
+             "--domain-id", str(NODE_DOMAIN)], self.env, self._nodes)
+        self.assertEqual(completed.returncode, 0, _message(completed))
+        self.assertIn("hex", completed.stdout)
+        self.assertIn("astra::fixture::Chatter", completed.stdout)
+
+
+class KillCommandCase(unittest.TestCase):
+    """`astra node kill` on a fixture of its own, because the signal ends it."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.tool = _required("ASTRA_TOOLS_ASTRA")
+        fixture = _required("ASTRA_TOOLS_FIXTURE")
+        cls.directory = tempfile.mkdtemp(prefix="astra-tools-kill-")
+        cls.env = dict(os.environ,
+                       ASTRA_TYPE_REGISTRY_DIR=registry_roots(RegistryPrefix(cls.directory).install()))
+        cls.node_name = "/pytools_kill_target"
+        cls.fixture, ready = _start(
+            [fixture, "--domain-id", str(KILL_DOMAIN), "--node-name", "pytools_kill_target"],
+            cls.env)
+        cls.pid = int([token for token in ready.split()
+                       if token.startswith("pid=")][0].split("=")[1])
+
+    @classmethod
+    def tearDownClass(cls):
+        _stop(cls.fixture)
+        shutil.rmtree(cls.directory, ignore_errors=True)
+
+    def testKillOfAnUnknownNodeFails(self):
+        completed = _run([self.tool, "node", "kill", "/node_absent", "--yes",
+                          "--domain-id", str(KILL_DOMAIN), "--timeout-ms", "4000"],
+                         env=self.env)
+        self.assertEqual(completed.returncode, 1)
+        self.assertIn("no node '/node_absent'", completed.stderr)
+
+    def testKillYesTerminatesTheNode(self):
+        completed = _run_until([self.tool, "node", "kill", self.node_name, "--yes",
+                                "--domain-id", str(KILL_DOMAIN), "--timeout-ms", "4000"],
+                               self.env)
+        self.assertEqual(completed.returncode, 0, _message(completed))
+        self.assertNotIn("no node", completed.stderr)
+        self.assertIn("sent SIGTERM to %s (pid %d" % (self.node_name, self.pid), completed.stdout)
+        self.assertEqual(self.fixture.wait(timeout=30), 0,
+                         "the fixture has to shut down cleanly on SIGTERM")
+
+
+if __name__ == "__main__":
+    unittest.main()

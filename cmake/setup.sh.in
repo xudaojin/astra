@@ -1,0 +1,92 @@
+# ==============================================================================
+# Copyright 2026 The Waytous Authors. All Rights Reserved.
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+# http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+#
+# @author  xudaojin
+# @email   xudaojin@waytous.com
+# @date    2026-12-07
+# ==============================================================================
+#
+# The environment of an Astra prefix, in POSIX sh: one "source" and the prefix is
+# usable (docs/06-install-layout.md section 5).
+#
+#   . <prefix>/setup.sh            # any POSIX sh
+#   . <prefix>/setup.bash          # bash and zsh, which find this file next to them
+#
+# Generated from cmake/setup.sh.in by configure_file(), so the paths below are the
+# ones the installing build was configured with; the file itself is installed into
+# that prefix, under DESTDIR when a package is staged.
+#
+# It sets variables and nothing else: no command is run, nothing is printed unless
+# ASTRA_TRACE_SETUP_FILES is set, an empty environment (env -i) and set -u are fine,
+# and sourcing it twice leaves one entry per variable.
+
+# Trace, the way the ROS 2 setup files do it: one line naming the file being read.
+if [ -n "${ASTRA_TRACE_SETUP_FILES-}" ]; then
+    echo "# . \"@ASTRA_SETUP_PREFIX@/setup.sh\""
+fi
+
+# Prepend one entry to a colon separated variable, dropping every copy of it first:
+# the entry ends up in front, so the installed prefix wins over whatever the shell
+# already had, and a second source of this file is a no-op instead of a longer list.
+# The other entries keep their order.
+#
+# POSIX sh has no indirect assignment, so the name of the variable is used through
+# eval; the value itself is quoted there, so a path with spaces stays one entry.
+_astra_setup_prepend() {
+    _astra_setup_list="${1}"
+    _astra_setup_entry="${2}"
+    eval "_astra_setup_rest=\${${_astra_setup_list}-}"
+    _astra_setup_result=""
+    while [ -n "${_astra_setup_rest}" ]; do
+        case "${_astra_setup_rest}" in
+            *:*)
+                _astra_setup_head="${_astra_setup_rest%%:*}"
+                _astra_setup_rest="${_astra_setup_rest#*:}"
+                ;;
+            *)
+                _astra_setup_head="${_astra_setup_rest}"
+                _astra_setup_rest=""
+                ;;
+        esac
+        if [ "${_astra_setup_head}" != "${_astra_setup_entry}" ]; then
+            _astra_setup_result="${_astra_setup_result}${_astra_setup_result:+:}${_astra_setup_head}"
+        fi
+    done
+    if [ -n "${_astra_setup_result}" ]; then
+        _astra_setup_result="${_astra_setup_entry}:${_astra_setup_result}"
+    else
+        _astra_setup_result="${_astra_setup_entry}"
+    fi
+    eval "export ${_astra_setup_list}=\"\${_astra_setup_result}\""
+}
+
+# The command line tools (bin/astra), the shared libraries (the Python binding loads
+# libastra_rcl.so through ctypes, which does not go through DT_RUNPATH), the Python
+# packages (astra_rclpy and astra_tools live in one directory) and the CMake package
+# (find_package(astra) resolves the prefix from CMAKE_PREFIX_PATH).
+_astra_setup_prepend PATH "@ASTRA_SETUP_BINDIR@"
+_astra_setup_prepend LD_LIBRARY_PATH "@ASTRA_SETUP_LIBDIR@"
+_astra_setup_prepend PYTHONPATH "@ASTRA_SETUP_PYTHONPATH@"
+_astra_setup_prepend CMAKE_PREFIX_PATH "@ASTRA_SETUP_PREFIX@"
+
+# The prefix itself: what ASTRA_INSTALL_PREFIX is for a script that has to find the
+# rest of the installation (the ROS 2 analogue is AMENT_PREFIX_PATH).
+export ASTRA_INSTALL_PREFIX="@ASTRA_SETUP_PREFIX@"
+
+# Leave the shell as clean as a sourced file can: no helper function, no scratch
+# variables. The five variables above are the whole result.
+unset _astra_setup_list _astra_setup_entry _astra_setup_rest _astra_setup_head \
+    _astra_setup_result
+unset -f _astra_setup_prepend

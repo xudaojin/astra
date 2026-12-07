@@ -1,0 +1,26 @@
+// Copyright 2026 The Waytous Authors. All Rights Reserved.
+// Licensed under the Apache License, Version 2.0 (see the C/C++ headers in this
+// repository for the full text).
+//
+// The message of the Python examples (examples/python/talker.py and listener.py):
+// the rclpy "chatter" pair, defined in IDL so the Python classes are generated from
+// the same TypeModel as the C++ types (docs/design/astra_rclpy.md section 5).
+//
+// Astra examples use "double" for a stamp in seconds: the wire encoding is the
+// compiler independent XCDR1 one, so a Python talker and a C++ listener agree byte
+// for byte.
+
+module astra {
+module examples {
+module msg {
+
+@appendable
+struct Chatter {
+  string content;
+  long count;
+  double stamp;
+};
+
+};
+};
+};

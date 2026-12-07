@@ -1,0 +1,27 @@
+// Copyright 2026 The Waytous Authors. All Rights Reserved.
+// Licensed under the Apache License, Version 2.0 (see the C/C++ headers in this
+// directory for the full text).
+//
+// An IDL message the Astra sources have never seen: only the generator and the
+// type-support runtime touch it, which is the point of this consumer demo.
+//
+// This replaces the sensor.proto the demo used before S5 (docs/07-idl-first-roadmap.md):
+// the schema language is IDL, and the consumer project proves an installed package can
+// generate from it with nothing but find_package(astra).
+
+module astra {
+module demo {
+module v1 {
+
+@appendable
+struct SensorSample {
+  double value;
+  string sensor_id;
+  // NOT named "sequence": IDL keywords are case insensitive and "sequence" is one
+  // (docs/07 section 4.1), the same cost the demo already paid for String -> StringData.
+  unsigned long sequence_number;   // uint32
+};
+
+};
+};
+};

@@ -1,0 +1,40 @@
+// Copyright 2026 The Waytous Authors. All Rights Reserved.
+// Licensed under the Apache License, Version 2.0 (see the C/C++ headers in this
+// directory for the full text).
+//
+// Test-only message definitions of astra_rcl (docs/03 D9: a test fixture keeps its own
+// package, so it can never collide with a real message).
+//
+// The runtime itself never sees this file: the tests bind the generated type to the rcl
+// C vtable by hand (test/idl_type_support.hpp), which is exactly the bridge a binding
+// language provides.
+//
+// The IDL is the one to one successor of the .proto this replaced (astra.test.rcl.v1):
+// bytes became sequence<octet>, repeated double became sequence<double>.
+
+module astra {
+module test {
+module rcl {
+module v1 {
+
+@appendable
+struct VehicleState {
+  string vehicle_id;
+  double speed_mps;
+  long long stamp_ns;
+  sequence<double> wheel_speeds;
+  sequence<octet> payload;
+};
+
+// A second, wire-incompatible message: the same topic must not be able to mix it
+// with VehicleState.
+@appendable
+struct GearReport {
+  unsigned long gear;
+  boolean engaged;
+};
+
+};
+};
+};
+};

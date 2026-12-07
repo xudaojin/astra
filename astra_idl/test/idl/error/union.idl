@@ -1,0 +1,6 @@
+module demo {
+union Choice switch (long) {
+  case 0: long a;
+  default: octet b;
+};
+};

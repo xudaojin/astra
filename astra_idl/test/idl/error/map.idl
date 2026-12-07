@@ -1,0 +1,6 @@
+module demo {
+@appendable
+struct Mapping {
+  map<string, long> table;
+};
+};

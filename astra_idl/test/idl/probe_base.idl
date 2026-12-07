@@ -1,0 +1,19 @@
+// Copyright 2026 The Waytous Authors. All Rights Reserved.
+// Licensed under the Apache License, Version 2.0 (see the C/C++ headers in this
+// repository for the full text).
+//
+// Include/merge fixture of the IDL generation tests: the base translation unit.
+// probe_main.idl pulls this file in with #include and declares a second
+// "module probe", which is what a reopened module looks like after preprocessing.
+
+module probe {
+module base {
+
+@appendable
+struct Header {
+  long seq;
+  string frame_id;
+};
+
+};
+};

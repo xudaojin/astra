@@ -1,0 +1,75 @@
+// Copyright 2026 The Waytous Authors. All Rights Reserved.
+// Licensed under the Apache License, Version 2.0 (see the C/C++ headers in this
+// directory for the full text).
+//
+// The wire message of /parameter_events (docs/design/astra_parameters.md §3.5). One
+// message describes one successful state change of one server: declarations, changes and
+// removals are three separate groups because a reader must be able to tell a new
+// parameter from a changed one without keeping the previous state.
+//
+// The IDL is the one to one successor of the .proto this replaced (astra.parameters.v1).
+// bool_values is sequence<boolean>, i.e. one CDR octet per element (0 / 1), the same
+// bytes the S6 migration carried as sequence<octet> while the astra_typesupport codec
+// could not decode std::vector<bool> (S6-2 fixed the codec; see
+// docs/design/astra_parameters.md §3.5.1).
+
+module astra {
+module parameters {
+module v1 {
+
+// The type tag of a value, mirroring astra::parameters::ParameterType.
+enum ParameterType {
+  PARAMETER_TYPE_UNSPECIFIED,
+  PARAMETER_TYPE_BOOL,
+  PARAMETER_TYPE_INT64,
+  PARAMETER_TYPE_DOUBLE,
+  PARAMETER_TYPE_STRING,
+  PARAMETER_TYPE_BOOL_ARRAY,
+  PARAMETER_TYPE_INT64_ARRAY,
+  PARAMETER_TYPE_DOUBLE_ARRAY,
+  PARAMETER_TYPE_STRING_ARRAY
+};
+
+// One parameter value. Scalars use the same field with a single element, so a receiver
+// that only wants the payload reads exactly one of the four sequences; type says which
+// one and whether it is an array.
+@appendable
+struct ParameterValue {
+  ParameterType type;
+  sequence<boolean> bool_values;
+  sequence<long long> int64_values;
+  sequence<double> double_values;
+  sequence<string> string_values;
+};
+
+// A parameter that did not exist before this event.
+@appendable
+struct NewParameter {
+  string name;
+  ParameterValue value;
+};
+
+// A parameter whose value changed (it existed before this event).
+@appendable
+struct ChangedParameter {
+  string name;
+  ParameterValue value;
+};
+
+// A parameter that no longer exists.
+@appendable
+struct DeletedParameter {
+  string name;
+};
+
+// One state change of one parameter server.
+@appendable
+struct ParameterEvent {
+  sequence<NewParameter> new_parameters;
+  sequence<ChangedParameter> changed_parameters;
+  sequence<DeletedParameter> deleted_parameters;
+};
+
+};
+};
+};

@@ -1,0 +1,123 @@
+// Copyright 2026 The Waytous Authors. All Rights Reserved.
+// Licensed under the Apache License, Version 2.0 (see the C/C++ headers in this
+// directory for the full text).
+//
+// IDL translation of examples/proto/status.proto + status_snapshot.proto
+// (protobuf package aos.status.msg). Member order follows the protobuf field
+// numbers 1..N, so the IDL member order and the old wire order agree.
+//
+// Extensibility: every struct is annotated @appendable, which is the D18
+// default (`docs/07-idl-first-roadmap.md` section 5) and keeps field addition
+// wire compatible without a discriminator rewrite.
+
+module aos {
+module status {
+module msg {
+
+// 设备级 CPU / 整机信息。string 在 IDL 里是无界 UTF-8，与 protobuf string 一致。
+@appendable
+struct DeviceInfo {
+  string model;
+  long cores;                      // int32
+  float usage_percent;
+  // 每个逻辑核心的当前使用率，顺序与 /proc/stat 的 cpu0、cpu1... 一致。
+  sequence<float> core_usage_percent;  // repeated float
+  // CPU 温度（摄氏度）；无法采集时为 0。
+  float temperature_c;
+  // Jetson Orin 当前功率模式；其它平台为空。
+  string power_mode;
+  // CPU 实际型号（不是设备类型）；Jetson Orin 使用 SoC 型号，其它平台取 /proc/cpuinfo。
+  string cpu_model;
+  // 车辆 ID，来自 /usr/local/etc/ht-config.ini 的 [Device] machineID。
+  string machine_id;
+};
+
+@appendable
+struct MemoryInfo {
+  double total;
+  double free;
+  double used;
+};
+
+// Jetson Orin GPU 状态；其它平台不填写 available=false。
+@appendable
+struct GpuInfo {
+  boolean available;               // bool
+  string model;
+  float usage_percent;
+  long frequency_mhz;              // int32
+  long max_frequency_mhz;          // int32
+  float temperature_c;
+};
+
+@appendable
+struct DiskInfo {
+  string device;
+  string partlabel;
+  string mount_point;
+  boolean mounted;
+  double total;
+  double free;
+  double used;
+  // 开机以来累计读取/写入的字节数（来自 /proc/diskstats）。
+  double read_bytes;
+  double write_bytes;
+  // 最近一个采集周期的读取/写入速率（字节/秒）。
+  double read_rate;
+  double write_rate;
+};
+
+// protobuf 的 `repeated DiskInfo disks` 只能映射成包装消息或直接 sequence。
+// 这里保留包装 struct，好让 .proto -> .idl 的迁移是逐条一一对应的。
+@appendable
+struct DiskInfoList {
+  sequence<DiskInfo> disks;
+};
+
+// 单个有线网络接口的收发统计；无线、回环、网桥、veth 等虚拟接口不上报。
+@appendable
+struct NetworkInfo {
+  // 接口名，例如 eth0 / enp1s0。
+  string name;
+  // 链路是否 up（/sys/class/net/<iface>/operstate == "up"）。
+  boolean up;
+  // 链路协商速率（Mbit/s）；无法获取时为 0。
+  double speed_mbps;
+  // 开机以来累计接收/发送的字节数（来自 /proc/net/dev）。
+  double rx_bytes;
+  double tx_bytes;
+  // 最近一个采集周期的接收/发送速率（字节/秒）。
+  double rx_rate;
+  double tx_rate;
+  // 接口上已配置的 IP 地址（IPv4 在前、IPv6 在后）；不含回环和链路本地地址。
+  sequence<string> ip_addresses;   // repeated string
+};
+
+@appendable
+struct NetworkInfoList {
+  sequence<NetworkInfo> networks;
+};
+
+@appendable
+struct LoadInfo {
+  double load1;
+  double load5;
+  double load15;
+};
+
+// 一整帧系统状态：把上面各路状态聚合成一条消息，走同一个 topic。
+@appendable
+struct StatusSnapshot {
+  DeviceInfo device;
+  MemoryInfo memory;
+  GpuInfo gpu;
+  DiskInfoList disks;
+  NetworkInfoList networks;
+  LoadInfo load;
+  // 采集时刻（Unix 纳秒），便于订阅端判断数据新鲜度。
+  long long stamp_ns;              // int64
+};
+
+};
+};
+};

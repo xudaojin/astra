@@ -1,0 +1,8 @@
+{
+  "schema_version": 1,
+  "types": {
+    "astra::tools::test::Color": "tools_codec/astra_tools_test_Color.json",
+    "astra::tools::test::Device": "tools_codec/astra_tools_test_Device.json",
+    "astra::tools::test::Sample": "tools_codec/astra_tools_test_Sample.json"
+  }
+}

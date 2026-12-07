@@ -1,0 +1,11 @@
+{
+  "schema_version": 1,
+  "type_name": "astra::tools::test::Device",
+  "idl_file": "tools_codec.idl",
+  "extensibility": "appendable",
+  "fields": [
+    {"name": "model", "id": 0, "kind": "string"},
+    {"name": "cores", "id": 1, "kind": "int32"},
+    {"name": "usage", "id": 2, "kind": "float32"}
+  ]
+}

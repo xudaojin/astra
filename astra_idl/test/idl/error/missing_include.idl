@@ -1,0 +1,8 @@
+#include "does_not_exist.idl"
+
+module demo {
+@appendable
+struct DependsOnMissing {
+  long value;
+};
+};

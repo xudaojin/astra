@@ -1,0 +1,14 @@
+// The message package of the README snippet (D18): astra::msg::VehicleState.
+module astra {
+module msg {
+
+@appendable
+struct VehicleState {
+  double speed;
+  string frame_id;
+  long long stamp_ns;
+};
+
+};
+};
+

@@ -1,0 +1,86 @@
+// Copyright 2026 The Waytous Authors. All Rights Reserved.
+// Licensed under the Apache License, Version 2.0 (see the C/C++ headers in this
+// directory for the full text).
+//
+// Fixture of the astra_typesupport differential test (docs/design/astra_typesupport.md
+// "IDL 类型支持"): every construct of the docs/08-type-model.md section 5 minimal set
+// that examples/idl/status.idl does not cover -- an enumeration, fixed size arrays and
+// @optional members -- in one place, so the same values can be serialized by our codec
+// and by Cyclone's idlc generated C code and compared byte for byte.
+
+module astra {
+module typesupport_test {
+module msg {
+
+enum Color {
+  RED,
+  GREEN,
+  BLUE
+};
+
+@appendable
+struct Primitives {
+  boolean flag;
+  octet raw;
+  char letter;
+  short i16;
+  unsigned short u16;
+  long i32;
+  unsigned long u32;
+  long long i64;
+  unsigned long long u64;
+  float f32;
+  double f64;
+  string text;
+};
+
+@appendable
+struct Nested {
+  long value;
+  string label;
+};
+
+@appendable
+struct Containers {
+  sequence<long> longs;
+  sequence<float> floats;
+  sequence<double> doubles;
+  sequence<string> strings;
+  sequence<Color> colors;
+  sequence<Nested> nested;
+  // std::vector<bool> is the one sequence type whose element access is a proxy class:
+  // the codec regression test of S6-2 lives on this member (docs/design/astra_typesupport.md
+  // "IDL 类型支持").
+  sequence<boolean> bools;
+  long fixed_i32[3];
+  double fixed_f64[2];
+  Nested fixed_nested[2];
+  string fixed_strings[2];
+};
+
+@appendable
+struct Optionals {
+  @optional long maybe_i32;
+  @optional string maybe_text;
+  @optional Nested maybe_nested;
+  long always_i32;
+};
+
+@appendable
+struct TailOptional {
+  long head;
+  @optional string tail;
+};
+
+@appendable
+struct Everything {
+  Color color;
+  Primitives primitives;
+  Containers containers;
+  Optionals optionals;
+  Nested nested;
+};
+
+};
+};
+};

@@ -1,0 +1,7 @@
+module demo {
+@appendable
+struct Broken {
+  long value
+  long other;
+};
+};

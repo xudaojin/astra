@@ -1,0 +1,33 @@
+// Copyright 2026 The Waytous Authors. All Rights Reserved.
+// Licensed under the Apache License, Version 2.0 (see the C/C++ headers in this
+// directory for the full text).
+//
+// The second message package of the astra_rclcpp suite: the shapes the type lookup of
+// docs/design/astra_rclcpp.md §3.9 has to recognise (HandHooked) and to reject
+// (NotRegistered). Neither type is reachable by the generated path alone in the test:
+// the ADL hook of HandHooked and the null answer for NotRegistered are written by hand
+// in test/test_type_support.cc, and the generated ops table is what the hand-written
+// hook forwards to.
+//
+// The IDL is the one to one successor of the .proto this replaced (astra.test.rclcpp.adl).
+
+module astra {
+module test {
+module rclcpp {
+module adl {
+
+@appendable
+struct HandHooked {
+  double value;
+};
+
+// A message nobody provides a TypeSupport for: the "unknown type" error path.
+@appendable
+struct NotRegistered {
+  long value;
+};
+
+};
+};
+};
+};

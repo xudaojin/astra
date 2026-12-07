@@ -1,5 +1,11 @@
-/build/
 /build-*/
-/.idea/
-/distribution/
+/build/
+/CMakeFiles/
+/cmake_install.cmake
 *.deb
+/distribution/
+/.idea/
+/install/
+*.pyc
+__pycache__/
+.pytest_cache/

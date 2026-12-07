@@ -1,0 +1,19 @@
+// Copyright 2026 The Waytous Authors. All Rights Reserved.
+// Licensed under the Apache License, Version 2.0 (see the C/C++ headers in
+// this directory for the full text).
+//
+// Include-probe: main unit that refers to a type from probe_base.idl.
+
+#include "probe_base.idl"
+
+module probe {
+module main {
+
+@appendable
+struct Payload {
+  probe::base::Header header;
+  sequence<long> values;
+};
+
+};
+};

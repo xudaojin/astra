@@ -1,0 +1,82 @@
+# ==============================================================================
+# Copyright 2026 The Waytous Authors. All Rights Reserved.
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+# http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+#
+# @author  xudaojin
+# @email   xudaojin@waytous.com
+# @date    2026-12-07
+# ==============================================================================
+
+"""A fixture publisher for the CLI integration tests (docs/design/astra_tools.md section 6).
+
+It publishes one fixed payload -- the XCDR1 bytes the C++ codec fixture emitted --
+on one topic at a fixed rate, with the type identity of the registry fixture, and
+stops cleanly on SIGTERM. It publishes through astra_rclpy's byte level publisher --
+the layer the tools themselves are built on -- so the reader side of the test talks
+to a real process of the domain that is not the tool itself.
+"""
+
+import argparse
+import os
+import signal
+import sys
+import time
+
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+
+from astra_rclpy import rcl  # noqa: E402  (the import has to follow the path bootstrap)
+
+
+def main():
+    parser = argparse.ArgumentParser(prog="publish_fixture")
+    parser.add_argument("--topic", required=True)
+    parser.add_argument("--type-name", required=True)
+    parser.add_argument("--schema-hash", required=True)
+    parser.add_argument("--payload", required=True, help="file holding the payload bytes")
+    parser.add_argument("--domain-id", type=int, default=0)
+    parser.add_argument("--backend", default=None)
+    parser.add_argument("--rate-hz", type=int, default=20)
+    options = parser.parse_args()
+    if options.rate_hz < 1:
+        parser.error("--rate-hz needs a positive rate")
+
+    with open(options.payload, "rb") as handle:
+        payload = handle.read()
+
+    stopped = []
+    signal.signal(signal.SIGTERM, lambda *_: stopped.append(True))
+    signal.signal(signal.SIGINT, lambda *_: stopped.append(True))
+    rcl.suppress_graph_discovery()
+
+    context = rcl.Context(domain_id=options.domain_id, backend=options.backend)
+    node = rcl.Node(context, "pytools_publisher")
+    publisher = node.create_serialized_publisher(options.topic, options.type_name,
+                                                 options.schema_hash, qos=rcl.Qos.keep_last(10))
+    try:
+        sys.stdout.write("ready pid=%d topic=%s type=%s bytes=%d\n"
+                         % (os.getpid(), options.topic, options.type_name, len(payload)))
+        sys.stdout.flush()
+        period = 1.0 / options.rate_hz
+        while not stopped:
+            publisher.publish(payload)
+            time.sleep(period)
+    finally:
+        publisher.fini()
+        node.fini()
+        context.shutdown()
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

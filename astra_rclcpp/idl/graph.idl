@@ -1,0 +1,52 @@
+// Copyright 2026 The Waytous Authors. All Rights Reserved.
+// Licensed under the Apache License, Version 2.0 (see the C/C++ headers in this
+// repository for the full text).
+//
+// The node graph heartbeat (docs/design/astra_rclcpp.md §3.10): the message every
+// node broadcasts on /astra/discovery_info, and the endpoint record inside it.
+//
+// Member order follows the protobuf field numbers 1..9 of the .proto this replaced,
+// so the one to one table in §3.10.2 is one line per member.
+//
+// Extensibility: @appendable on both structs, the D18 default (docs/07-idl-first-roadmap.md
+// section 5): a member added by a newer node stays readable by an older consumer, which a
+// heartbeat read by a tool of a previous release needs.
+//
+// "namespace" is an IDL keyword and keywords are case insensitive (docs/07 section 4.1), so
+// the member keeps the name it had on the protobuf wire: namespace_.
+
+module astra {
+module graph {
+module msg {
+
+// One endpoint of a node: what it publishes to or subscribes to, and with which type.
+@appendable
+struct Endpoint {
+  string topic;
+  // The wire type name of the message (USER_DATA identity of the endpoint).
+  string type_name;
+  boolean is_publisher;
+};
+
+// One node's state: 1 Hz heartbeat, an immediate one when its endpoint set changes, and a
+// final is_alive=false when it goes away.
+@appendable
+struct NodeState {
+  string name;
+  string namespace_;
+  string host;
+  long pid;
+  // System time in Unix epoch nanoseconds; a consumer judges staleness by it.
+  long long stamp_ns;
+  // Every publisher and subscriber of the node, the heartbeat's own writer excluded.
+  sequence<Endpoint> endpoints;
+  boolean is_alive;
+  // The rmw backend name of the process ("fastrtps" / "cyclonedds").
+  string rmw_implementation;
+  // The domain id as a string: a tool displays it, it does not compute with it.
+  string domain;
+};
+
+};
+};
+};

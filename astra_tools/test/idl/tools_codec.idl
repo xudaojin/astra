@@ -1,0 +1,50 @@
+// Copyright 2026 The Waytous Authors. All Rights Reserved.
+// Licensed under the Apache License, Version 2.0 (see the C/C++ headers in this
+// repository for the full text).
+//
+// The IDL fixture of the astra_tools codec tests (docs/design/astra_tools.md §6).
+//
+// It exists to have one real type whose XCDR1 bytes are produced by the C++
+// TypeSupport<T>::Serialize of astra_typesupport: the Python decoder of this
+// module is checked against that same payload, and `astra topic echo` decodes it
+// through the type registry instead of linking the type.
+//
+// It carries every construct the decoder must handle: scalars of each width, a
+// string, an enum, a nested struct, a fixed size array, a sequence of scalars, a
+// sequence of structs and both an @optional member that is present and one that
+// is absent.
+
+module astra {
+module tools {
+module test {
+
+enum Color { RED, GREEN, BLUE };
+
+@appendable
+struct Device {
+  string model;
+  long cores;
+  float usage;
+};
+
+@appendable
+struct Sample {
+  string text;
+  long count;
+  double ratio;
+  boolean flag;
+  octet tag;
+  long long big;
+  sequence<float> values;
+  sequence<Device> devices;
+  Device primary;
+  Color color;
+  float grid[2];
+  @optional string note;
+  @optional sequence<long> codes;
+  @optional long missing;
+};
+
+};
+};
+};

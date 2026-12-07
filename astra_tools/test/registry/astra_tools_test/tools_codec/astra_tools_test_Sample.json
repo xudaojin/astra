@@ -1,0 +1,22 @@
+{
+  "schema_version": 1,
+  "type_name": "astra::tools::test::Sample",
+  "idl_file": "tools_codec.idl",
+  "extensibility": "appendable",
+  "fields": [
+    {"name": "text", "id": 0, "kind": "string"},
+    {"name": "count", "id": 1, "kind": "int32"},
+    {"name": "ratio", "id": 2, "kind": "float64"},
+    {"name": "flag", "id": 3, "kind": "bool"},
+    {"name": "tag", "id": 4, "kind": "uint8"},
+    {"name": "big", "id": 5, "kind": "int64"},
+    {"name": "values", "id": 6, "kind": "sequence", "element_kind": "float32", "bound": -1},
+    {"name": "devices", "id": 7, "kind": "sequence", "element_kind": "struct", "type": "astra::tools::test::Device", "bound": -1},
+    {"name": "primary", "id": 8, "kind": "struct", "type": "astra::tools::test::Device"},
+    {"name": "color", "id": 9, "kind": "enum", "type": "astra::tools::test::Color"},
+    {"name": "grid", "id": 10, "kind": "array", "element_kind": "float32", "bound": 2},
+    {"name": "note", "id": 11, "kind": "string", "optional": true},
+    {"name": "codes", "id": 12, "kind": "sequence", "element_kind": "int32", "bound": -1, "optional": true},
+    {"name": "missing", "id": 13, "kind": "int32", "optional": true}
+  ]
+}

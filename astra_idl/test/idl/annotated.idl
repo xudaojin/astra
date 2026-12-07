@@ -1,0 +1,29 @@
+// Copyright 2026 The Waytous Authors. All Rights Reserved.
+// Licensed under the Apache License, Version 2.0 (see the C/C++ headers in this
+// repository for the full text).
+//
+// Member-shape fixture of the IDL generation tests: @id, @optional, a fixed size
+// array, a bounded string, an enum (also as a sequence element) and typedefs.
+// The assertions in test_idl_frontend.cc pin what the generator emits for them.
+
+module demo {
+
+enum Color { RED, GREEN, BLUE };
+
+typedef sequence<long> Longs;
+typedef long Identifier;
+
+@appendable
+struct Annotated {
+  @id(70) long explicit_id;
+  long implicit_after;
+  @optional string maybe;
+  float grid[4];
+  sequence<Color> palette;
+  Color color;
+  Identifier tagged;
+  string<8> tiny;
+  Longs aliases;
+};
+
+};

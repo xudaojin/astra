@@ -1,0 +1,23 @@
+// Copyright 2026 The Waytous Authors. All Rights Reserved.
+// Licensed under the Apache License, Version 2.0 (see the C/C++ headers in this
+// repository for the full text).
+//
+// Include/merge fixture: refers to a type of probe_base.idl and reopens
+// "module probe", so one translation unit carries two sibling module nodes.
+// Both files are listed as inputs as well, which means the generated types must
+// not be duplicated by the merge (one <stem>_types.cc per declaring file).
+
+#include "probe_base.idl"
+
+module probe {
+module main {
+
+@appendable
+struct Payload {
+  probe::base::Header header;
+  sequence<long> values;
+  sequence<probe::base::Header> history;
+};
+
+};
+};

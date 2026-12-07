@@ -1,0 +1,18 @@
+// The std_msgs/msg/String counterpart of the ROS 2 style examples (D18).
+//
+// NOT named "String": IDL keywords are case-insensitive, so "String" collides
+// with the built-in "string" type and idlc rejects it. The C++ name is therefore
+// astra::demo::strings::StringData -- a real, documented cost of the IDL switch
+// (docs/07-idl-first-roadmap.md section 4.1).
+module astra {
+module demo {
+module strings {
+
+@appendable
+struct StringData {
+  string data;
+};
+
+};
+};
+};

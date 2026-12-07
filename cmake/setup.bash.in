@@ -1,0 +1,55 @@
+# ==============================================================================
+# Copyright 2026 The Waytous Authors. All Rights Reserved.
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+# http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+#
+# @author  xudaojin
+# @email   xudaojin@waytous.com
+# @date    2026-12-07
+# ==============================================================================
+#
+# The bash entry point of an Astra prefix (docs/06-install-layout.md section 5):
+#
+#   source <prefix>/setup.bash
+#
+# It finds the directory this file was sourced from and hands over to the setup.sh
+# next to it, which is the logic for every shell -- the same two files, with the same
+# split of work, as the ROS 2 prefix setup files.
+#
+# BASH_SOURCE names this file, so the directory the caller happens to be in does not
+# matter, and only shell builtins are used, so an empty environment is enough.
+
+_astra_setup_source="${BASH_SOURCE[0]:-$0}"
+_astra_setup_dir="${_astra_setup_source%/*}"
+if [ "${_astra_setup_dir}" = "${_astra_setup_source}" ]; then
+    # sourced as "setup.bash": there is no "/" to split on, so it is the current one
+    _astra_setup_dir=.
+elif [ -z "${_astra_setup_dir}" ]; then
+    # "/setup.bash": the directory is the root
+    _astra_setup_dir=/
+fi
+_astra_setup_dir=$(builtin cd -- "${_astra_setup_dir}" > /dev/null && pwd)
+. "${_astra_setup_dir}/setup.sh"
+unset _astra_setup_source _astra_setup_dir
+
+# The completion of bin/astra, when this install carries it
+# (docs/06-install-layout.md section 5): bash only -- sh and dash have no programmable
+# completion, and setup.sh stays the file every shell sources -- and a prefix whose
+# astra_tools component is not installed simply has no file to read.
+if [ -n "${BASH_VERSION-}" ]; then
+    _astra_setup_completion="@CMAKE_INSTALL_FULL_DATADIR@/astra/completion/astra.bash"
+    if [ -r "${_astra_setup_completion}" ]; then
+        . "${_astra_setup_completion}"
+    fi
+    unset _astra_setup_completion
+fi

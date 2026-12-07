@@ -1,0 +1,47 @@
+// Copyright 2026 The Waytous Authors. All Rights Reserved.
+// Licensed under the Apache License, Version 2.0 (see the C/C++ headers in this
+// repository for the full text).
+//
+// Typed topic fixture of astra_rmw_cyclonedds_cpp (docs/design/astra_rmw_cyclonedds_cpp.md
+// "typed topic"): a real DDS type built by idlc -l c from this file, i.e. the same tool
+// the module already runs for the envelope. It carries the three constructs the typed
+// path must not lose -- a sequence<float>, a nested struct (also inside a fixed size
+// array) and an @optional member -- in one type, so one round trip covers them.
+
+module astra {
+module rmw_test {
+module typed {
+
+@appendable
+struct Position {
+  double x;
+  double y;
+};
+
+// Member order is not arbitrary: the byte bridge of the typed path runs Cyclone's XCDR1
+// stream reader, and in 11.0.1 that reader mis-decodes a parameter list member that
+// follows a nested struct member. The @optional member therefore sits before the nested
+// struct here; a type that orders them the other way is refused by the bridge instead of
+// being published with a member missing (test_typed_topic.cc,
+// ATypeTheByteBridgeCannotReproduceIsRefused, docs "typed topic" 限制).
+@appendable
+struct Report {
+  string label;
+  sequence<float> usage;
+  @optional long sequence_number;
+  Position origin;
+};
+
+// A fixed size array of structs on its own (named so the member does not collide with the
+// type: IDL identifiers are case insensitive, docs/07-idl-first-roadmap.md §4.1): Cyclone 11.0.1's XCDR1 stream reader does not
+// restore this member when it rebuilds a sample, so the byte bridge of the typed path
+// cannot reproduce it and refuses such a payload instead of dropping the member. The
+// subscription side is not affected (it reads through dds_take, which handles the member).
+@appendable
+struct CornerPair {
+  Position corners[2];
+};
+
+};
+};
+};

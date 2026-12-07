@@ -1,0 +1,44 @@
+#!/usr/bin/env python3
+# ==============================================================================
+# Copyright 2026 The Waytous Authors. All Rights Reserved.
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+# http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+#
+# @author  xudaojin
+# @email   xudaojin@waytous.com
+# @date    2026-12-07
+# ==============================================================================
+
+"""Generated entry point of the astra command (docs/design/astra_tools.md section 2).
+
+The real implementation is the Python package under
+@ASTRA_TOOLS_PYTHON_ROOT@/astra_tools, and the layer it is built on is the
+astra_rclpy package under @ASTRA_TOOLS_BINDING_PYTHON_ROOT@/astra_rclpy; this
+file only makes the command executable from bin/, so an installed tool needs
+neither a pip environment nor PYTHONPATH. The module it starts (@ASTRA_TOOLS_MODULE@)
+is the dispatcher of the groups, so bin/astra is the whole entry point:
+"astra topic <command>" and "astra node <command>" both arrive here.
+"""
+
+import sys
+
+# Both roots, deduplicated: an installed tree puts the two packages in one directory.
+for _root in ("@ASTRA_TOOLS_PYTHON_ROOT@", "@ASTRA_TOOLS_BINDING_PYTHON_ROOT@"):
+    if _root not in sys.path:
+        sys.path.insert(0, _root)
+del _root
+
+from astra_tools.@ASTRA_TOOLS_MODULE@ import main
+
+if __name__ == "__main__":
+    sys.exit(main())

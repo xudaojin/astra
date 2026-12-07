@@ -1,0 +1,13 @@
+{
+  "schema_version": 1,
+  "type_name": "astra::tools::test::Color",
+  "idl_file": "tools_codec.idl",
+  "extensibility": "final",
+  "fields": [],
+  "underlying": "int32",
+  "literals": [
+    {"name": "RED", "value": 0},
+    {"name": "GREEN", "value": 1},
+    {"name": "BLUE", "value": 2}
+  ]
+}

@@ -1,0 +1,39 @@
+// Copyright 2026 The Waytous Authors. All Rights Reserved.
+// Licensed under the Apache License, Version 2.0 (see the C/C++ headers in this
+// directory for the full text).
+//
+// Test-only messages of the astra_typesupport suite.
+//
+// They exist so the module's tests can compile real generated output and prove that
+// the frozen generated-code contract (docs/design/astra_typesupport.md §3.4) works:
+// the astra_idl_gen ops table, the TypeSupportPtr adapter built from it, message
+// creation through MessageDeleter and an end-to-end round trip. Real messages are
+// produced by astra_idl from the user's own .idl files; nothing here is installed.
+//
+// The IDL is the one to one successor of the .proto this replaced (astra.msg.v1):
+// bytes became sequence<octet> and repeated double became sequence<double>.
+
+module astra {
+module msg {
+module v1 {
+
+// Stands in for a real message: a scalar, a repeated field and a byte payload.
+@appendable
+struct VehicleState {
+  string vehicle_id;
+  double speed_mps;
+  long long stamp_ns;
+  sequence<double> wheel_speeds;
+  sequence<octet> payload;
+};
+
+// A second type, wire-incompatible with VehicleState: the same samples must not be
+// silently reinterpreted as the other type.
+@appendable
+struct WheelSpeed {
+  double value;
+};
+
+};
+};
+};

@@ -1,0 +1,55 @@
+// Copyright 2026 The Waytous Authors. All Rights Reserved.
+// Licensed under the Apache License, Version 2.0 (see the C/C++ headers in this
+// repository for the full text).
+//
+// Typed topic fixture of astra_rmw_fastrtps_cpp (docs/design/astra_rmw_fastrtps_cpp.md
+// "typed topic"): one type that carries the three constructs the typed path must not
+// lose -- a sequence<float>, a nested struct and an @optional member -- so one round
+// trip covers all three.
+//
+// Member order matters for the cross backend interop test only: the Cyclone backend
+// rebuilds a C sample from the XCDR1 bytes before it writes, and its byte bridge
+// mis-decodes a parameter list member that follows a nested struct member in Cyclone DDS
+// 11.0.1 (docs/design/astra_rmw_cyclonedds_cpp.md "typed topic", 限制). The @optional
+// member therefore sits before the nested struct, which is the shape both backends
+// reproduce exactly.
+
+module astra {
+module rmw_test {
+module fd {
+
+@appendable
+struct Position {
+  double x;
+  double y;
+};
+
+@appendable
+struct Report {
+  string label;
+  sequence<float> usage;
+  @optional long sequence_number;
+  Position origin;
+};
+
+// The cross backend interop type: everything @final and nothing @optional, because that is
+// the subset of IDL whose samples Cyclone DDS itself encodes as XCDR1 (dds_create_topic()
+// drops XCDR1 from the allowed representations of a type that needs XCDR2, and XCDR2 is
+// what astra::typesupport::TypeSupport<T> does not speak). The appendable Report above is
+// the Fast DDS only fixture; see docs/design/astra_rmw_fastrtps_cpp.md "typed topic".
+@final
+struct Vec2 {
+  double x;
+  double y;
+};
+
+@final
+struct Frame {
+  string label;
+  sequence<float> usage;
+  Vec2 origin;
+};
+
+};
+};
+};

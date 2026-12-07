@@ -1,0 +1,32 @@
+// Copyright 2026 The Waytous Authors. All Rights Reserved.
+// Licensed under the Apache License, Version 2.0 (see the C/C++ headers in this
+// directory for the full text).
+//
+// Messages of the astra_rclcpp test suite. astra_generate_idl_types() emits the C++
+// structs, the schema tables and the IdlTypeSupportOps table of every type, which is
+// what makes them publishable through Publisher<T>/Subscription<T>.
+//
+// The IDL is the one to one successor of the .proto this replaced
+// (astra.test.rclcpp.v1): int64 became long long, sint32 became long.
+
+module astra {
+module test {
+module rclcpp {
+module v1 {
+
+@appendable
+struct VehicleState {
+  double speed_mps;
+  string frame_id;
+  long long stamp_ns;
+};
+
+@appendable
+struct GearReport {
+  long gear;
+};
+
+};
+};
+};
+};
