@@ -193,7 +193,7 @@ if (ASTRA_BUILD_TESTS)
     #
     # A typed topic is a real DDS type, so its fixtures run through the same two build
     # time tools as an application's own .idl:
-    #   astra_idl_gen (through astra_generate_idl_types) -> the C++ structs and the schema
+    #   idl_msgs_gen (through astra_generate_idl_types) -> the C++ structs and the schema
     #       tables, i.e. the bounded decoder a typed writer validates its bytes with;
     #   idlc -l c (also through astra_generate_idl_types) -> the C structs of the fixture
     #       and the dds_topic_descriptor_t the topic is created from.

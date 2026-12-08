@@ -40,7 +40,7 @@ target_include_directories(astra_typesupport PUBLIC
 astra_add_header_check(MODULE astra_typesupport)
 
 if (ASTRA_BUILD_TESTS)
-    # --- the test-only message package: real astra_idl_gen output ----------------
+    # --- the test-only message package: real idl_msgs_gen output ----------------
     #
     # test/idl/vehicle_state.idl is the successor of the .proto the tests used to
     # compile with protoc, and it is generated once per test target that needs it
@@ -84,7 +84,7 @@ if (ASTRA_BUILD_TESTS)
     #
     # Both fixtures are generated from the same .idl files at build time, so the tests
     # cannot drift away from the inputs:
-    #   astra_idl_gen (through astra_generate_idl_types) -> the C++ structs and the
+    #   idl_msgs_gen (through astra_generate_idl_types) -> the C++ structs and the
     #       schema tables the codec consumes;
     #   idlc -l c (also through astra_generate_idl_types) -> the C structs plus
     #       dds_topic_descriptor_t that Cyclone's own CDR stream writer consumes, used by

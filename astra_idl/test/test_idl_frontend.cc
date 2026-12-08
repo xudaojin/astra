@@ -27,7 +27,7 @@
 namespace
 {
 
-    /// astra_idl_gen over @p files (relative to test/idl) into @p output.
+    /// idl_msgs_gen over @p files (relative to test/idl) into @p output.
     astra_idl_test::CommandResult run_generator(const std::vector<std::string>& files, const std::string& output)
     {
         std::string command = astra_idl_test::idl_gen_path() + " -o " + astra_idl_test::shell_quote(output) +
@@ -98,7 +98,7 @@ TEST(IdlFrontend, MergesIncludedAndReopenedModulesWithoutDuplicates)
     // Two headers, two schema tables, the two TypeSupportPtr bridges of those tables, the
     // two registry files of the two types and the registry index
     // (docs/09-type-registry.md).
-    EXPECT_NE(result.output.find("astra_idl_gen: 9 file(s) written for 2 type(s)"), std::string::npos)
+    EXPECT_NE(result.output.find("idl_msgs_gen: 9 file(s) written for 2 type(s)"), std::string::npos)
         << result.output;
 
     // Exactly one header per type: "module probe" is reopened in both files, the
@@ -152,7 +152,7 @@ TEST(IdlFrontend, GeneratesAnIncludedTypeWhenNoInputDeclaresIt)
     // including file owns its descriptor (that is why the descriptor is still generated)
     // but not its declaration, and the registry of a package describes what it declares
     // (docs/09-type-registry.md §2).
-    EXPECT_NE(result.output.find("astra_idl_gen: 6 file(s) written for 2 type(s)"), std::string::npos)
+    EXPECT_NE(result.output.find("idl_msgs_gen: 6 file(s) written for 2 type(s)"), std::string::npos)
         << result.output;
     std::string main_table;
     ASSERT_TRUE(astra_idl_test::read_file(directory.file("out") + "/probe_main_types.cc", &main_table));

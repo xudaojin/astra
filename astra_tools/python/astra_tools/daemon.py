@@ -72,6 +72,7 @@ __all__ = [
     "DEFAULT_CACHE_MS",
     "DISABLE_ENV",
     "START_TIMEOUT_MS",
+    "VERBOSE_ENV",
     "backend_name",
     "backend_option",
     "disabled",
@@ -87,6 +88,7 @@ __all__ = [
     "start_and_wait",
     "start_daemon",
     "stop_daemon",
+    "verbose",
 ]
 
 #: The variables the client and the daemon process agree on. The spawned daemon is
@@ -105,6 +107,11 @@ LOCK_ENV = "ASTRA_DAEMON_LOCK_FD"
 
 #: Set by a leading --no-daemon, or by the user: any command then answers directly.
 DISABLE_ENV = "ASTRA_NO_DAEMON"
+
+#: Set by a user who wants to see why a command answered directly. The fallback of
+#: section 3.8.4 is silent by default: a slower answer is still the answer, and a tab,
+#: a script or a pipeline that reads stderr must not see a diagnostic nobody asked for.
+VERBOSE_ENV = "ASTRA_TOOLS_VERBOSE"
 
 #: How long a graph answer stays valid. Two tabs of one burst see one DDS query, a
 #: domain that changed is still reported inside a fifth of a second, and the window is
@@ -203,6 +210,11 @@ def disabled(options=None):
     if getattr(options, "no_daemon", False):
         return True
     return os.environ.get(DISABLE_ENV, "").strip().lower() in ("1", "true", "yes", "on")
+
+
+def verbose():
+    """True when the diagnostics of a fallback should reach stderr (section 3.8.4)."""
+    return os.environ.get(VERBOSE_ENV, "").strip().lower() in ("1", "true", "yes", "on")
 
 
 def domain_id(options=None):
@@ -465,7 +477,11 @@ class Session(object):
 
     def _give_up(self, reason, start, stale=False):
         self._dead = True
-        if not self._quiet:
+        # Nothing reaches stderr unless the user asked for it (VERBOSE_ENV): the direct
+        # answer is the answer, and a tab or a script greps stderr for its own reasons.
+        # quiet stays in the condition as well: a completion candidate must never print,
+        # not even with the diagnostics switched on.
+        if verbose() and not self._quiet:
             sys.stderr.write("astra: the daemon is not answering (%s); answering directly\n"
                              % reason)
         if start and not self._started:
@@ -474,7 +490,7 @@ class Session(object):
                 start_daemon(self._domain_id, self._backend, quiet=self._quiet,
                              restart=stale)
             except DaemonError as failure:
-                if not self._quiet:
+                if verbose() and not self._quiet:
                     sys.stderr.write("astra: %s\n" % failure)
 
 
@@ -535,7 +551,7 @@ def start_daemon(domain, backend, cache_ms=None, quiet=False, restart=False):
         _mark_start(lock)
     finally:
         os.close(descriptor)
-    if not quiet:
+    if verbose() and not quiet:
         sys.stderr.write("astra: starting astra daemon (domain %d, backend %s)\n"
                          % (int(domain), backend or astra.rcl.DEFAULT_BACKEND_NAME))
     return child.pid

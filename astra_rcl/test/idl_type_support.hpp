@@ -47,7 +47,7 @@ namespace astra_rcl_test
 
     // The three structs come from the C header and are used by their C names.
 
-    /// The ops table astra_idl_gen emitted for @p Message (found by ADL).
+    /// The ops table idl_msgs_gen emitted for @p Message (found by ADL).
     template <typename Message>
     const astra::typesupport::IdlTypeSupportOps& Ops()
     {

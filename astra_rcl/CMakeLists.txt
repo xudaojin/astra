@@ -71,7 +71,7 @@ astra_add_header_check(MODULE astra_rcl)
 if (ASTRA_BUILD_TESTS)
     find_package(GTest REQUIRED)
 
-    # --- test-only messages: real astra_idl_gen output ---------------------------
+    # --- test-only messages: real idl_msgs_gen output ---------------------------
     # astra_rcl itself never sees these headers. The tests bridge the generated type to
     # the C vtable of include/astra/rcl/type_support.hpp (test/idl_type_support.hpp),
     # which is exactly what a binding layer does; the runtime stays free of the message

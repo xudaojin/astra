@@ -21,7 +21,7 @@
 // "typed topic"): a real DDS type (aos.status.msg.DeviceInfo of examples/idl/status.idl)
 // published as the XCDR1 bytes astra_typesupport produces.
 //
-// The same .idl runs through both build time tools: astra_idl_gen gives the C++ struct and
+// The same .idl runs through both build time tools: idl_msgs_gen gives the C++ struct and
 // the schema table (the bounded decoder this publisher hands to the backend, section 3.7)
 // and idlc -l c gives the C struct and the dds_topic_descriptor_t the topic is created
 // from. astra_typesupport is a TEST ONLY dependency here: the backend itself neither links

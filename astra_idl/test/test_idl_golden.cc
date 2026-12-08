@@ -30,7 +30,7 @@
 namespace
 {
 
-    /// True for the two suffixes astra_idl_gen emits. The golden directory also
+    /// True for the two suffixes idl_msgs_gen emits. The golden directory also
     /// carries human documentation, which is not generator output.
     bool is_generated_file(const std::string& name)
     {
@@ -46,7 +46,7 @@ namespace
         return false;
     }
 
-    /// astra_idl_gen over one .idl into @p output.
+    /// idl_msgs_gen over one .idl into @p output.
     astra_idl_test::CommandResult run_generator_on(const std::string& idl, const std::string& output)
     {
         return astra_idl_test::run_command(astra_idl_test::idl_gen_path() + " -o " +
@@ -54,7 +54,7 @@ namespace
                                            astra_idl_test::shell_quote(idl));
     }
 
-    /// astra_idl_gen over the S0 spike input (status.idl, nine structs) into @p output.
+    /// idl_msgs_gen over the S0 spike input (status.idl, nine structs) into @p output.
     astra_idl_test::CommandResult run_generator(const std::string& output)
     {
         return run_generator_on(astra_idl_test::idl_status_idl(), output);
@@ -78,7 +78,7 @@ namespace
             std::string generated;
             std::string expected;
             ASSERT_TRUE(astra_idl_test::read_file(output + "/" + name, &generated))
-                << "astra_idl_gen did not write " << name;
+                << "idl_msgs_gen did not write " << name;
             ASSERT_TRUE(astra_idl_test::read_file(golden_dir + "/" + name, &expected));
             EXPECT_EQ(generated, expected) << name << " differs from " << golden_dir << "/" << name;
         }
@@ -157,7 +157,7 @@ TEST(IdlGolden, WritesTheGoldenFilesByteForByte)
     // Nine headers, one schema table, the TypeSupportPtr bridge and the nine file type
     // registry plus its index (docs/09-type-registry.md): every output of the run, in
     // emission order.
-    EXPECT_NE(result.output.find("astra_idl_gen: 21 file(s) written for 9 type(s)"), std::string::npos)
+    EXPECT_NE(result.output.find("idl_msgs_gen: 21 file(s) written for 9 type(s)"), std::string::npos)
         << result.output;
 
     // golden/idl also holds .clang-format, README.md and the "annotated" subdirectory
@@ -177,7 +177,7 @@ TEST(IdlGolden, WritesTheAnnotatedFixtureGoldenFilesByteForByte)
     const astra_idl_test::CommandResult result =
         run_generator_on(astra_idl_test::idl_fixture_dir() + "/annotated.idl", directory.file("out"));
     ASSERT_EQ(result.exit_code, 0) << result.error;
-    EXPECT_NE(result.output.find("astra_idl_gen: 7 file(s) written for 2 type(s)"), std::string::npos)
+    EXPECT_NE(result.output.find("idl_msgs_gen: 7 file(s) written for 2 type(s)"), std::string::npos)
         << result.output;
 
     expect_matches_golden(directory.file("out"), astra_idl_test::idl_golden_dir() + "/annotated");
@@ -190,7 +190,7 @@ TEST(IdlGolden, ReportsEveryTypeInDeclarationOrder)
     const astra_idl_test::CommandResult result = run_generator(directory.file("out"));
     ASSERT_EQ(result.exit_code, 0) << result.error;
     const std::vector<std::string> expected = {
-        "astra_idl_gen: 21 file(s) written for 9 type(s)",
+        "idl_msgs_gen: 21 file(s) written for 9 type(s)",
     };
     const std::vector<std::string> lines = split_lines(result.output);
     ASSERT_FALSE(lines.empty());
@@ -200,13 +200,13 @@ TEST(IdlGolden, ReportsEveryTypeInDeclarationOrder)
     // TypeSupportPtr bridge, then the nine registry files of docs/09-type-registry.md
     // in the same order, index.json last.
     EXPECT_EQ(lines.size(), 22u);
-    EXPECT_EQ(lines[0], "astra_idl_gen: generated 'aos_status_msg_DeviceInfo.hpp'");
-    EXPECT_EQ(lines[8], "astra_idl_gen: generated 'aos_status_msg_StatusSnapshot.hpp'");
-    EXPECT_EQ(lines[9], "astra_idl_gen: generated 'status_types.cc'");
-    EXPECT_EQ(lines[10], "astra_idl_gen: generated 'status_type_support.cc'");
-    EXPECT_EQ(lines[11], "astra_idl_gen: generated 'types/status/aos_status_msg_DeviceInfo.json'");
-    EXPECT_EQ(lines[19], "astra_idl_gen: generated 'types/status/aos_status_msg_StatusSnapshot.json'");
-    EXPECT_EQ(lines[20], "astra_idl_gen: generated 'types/index.json'");
+    EXPECT_EQ(lines[0], "idl_msgs_gen: generated 'aos_status_msg_DeviceInfo.hpp'");
+    EXPECT_EQ(lines[8], "idl_msgs_gen: generated 'aos_status_msg_StatusSnapshot.hpp'");
+    EXPECT_EQ(lines[9], "idl_msgs_gen: generated 'status_types.cc'");
+    EXPECT_EQ(lines[10], "idl_msgs_gen: generated 'status_type_support.cc'");
+    EXPECT_EQ(lines[11], "idl_msgs_gen: generated 'types/status/aos_status_msg_DeviceInfo.json'");
+    EXPECT_EQ(lines[19], "idl_msgs_gen: generated 'types/status/aos_status_msg_StatusSnapshot.json'");
+    EXPECT_EQ(lines[20], "idl_msgs_gen: generated 'types/index.json'");
 }
 
 TEST(IdlGolden, RepeatedRunsAreByteIdentical)
@@ -249,7 +249,7 @@ TEST(IdlGolden, RejectsAWrongInvocation)
     const astra_idl_test::CommandResult no_arguments =
         astra_idl_test::run_command(astra_idl_test::idl_gen_path());
     EXPECT_EQ(no_arguments.exit_code, 2);
-    EXPECT_NE(no_arguments.error.find("usage: astra_idl_gen -o <out_dir>"), std::string::npos)
+    EXPECT_NE(no_arguments.error.find("usage: idl_msgs_gen -o <out_dir>"), std::string::npos)
         << no_arguments.error;
 
     const astra_idl_test::CommandResult unknown_option =
@@ -272,6 +272,6 @@ TEST(IdlGolden, FailsOnAMissingInput)
                                     astra_idl_test::shell_quote(directory.file("out")) + " " +
                                     astra_idl_test::shell_quote(directory.file("missing.idl")));
     EXPECT_EQ(result.exit_code, 1);
-    EXPECT_NE(result.error.find("astra_idl_gen: error:"), std::string::npos) << result.error;
+    EXPECT_NE(result.error.find("idl_msgs_gen: error:"), std::string::npos) << result.error;
     EXPECT_NE(result.error.find("missing.idl"), std::string::npos) << result.error;
 }

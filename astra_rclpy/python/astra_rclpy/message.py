@@ -20,7 +20,7 @@
 
 """The base class of every generated message (docs/design/astra_rclpy.md section 5).
 
-astra_idl_gen writes one subclass per IDL type; this module is what those subclasses
+idl_msgs_gen writes one subclass per IDL type; this module is what those subclasses
 share, and it is deliberately the only implementation of it:
 
 * the type identity (__astra_type_name__ and __astra_schema_hash__) and the schema

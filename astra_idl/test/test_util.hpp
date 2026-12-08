@@ -33,7 +33,7 @@
 #include <vector>
 
 /// Helpers shared by the astra_idl tests: temporary directories, file IO, child
-/// processes (astra_idl_gen) and the fixture paths injected by CMake.
+/// processes (idl_msgs_gen) and the fixture paths injected by CMake.
 namespace astra_idl_test
 {
 

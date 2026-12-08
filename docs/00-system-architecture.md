@@ -209,7 +209,7 @@ QoS 不兼容（如可靠发布 + 尽力订阅）时：后端返回明确错误�
   对外统一成 `find_package(cyclone_dds REQUIRED)` / `find_package(fast_dds REQUIRED)`；树内构建时直接用模块提供的
   INTERFACE 目标，不需要 find_package。原上游包名（`CycloneDDS`、`fastrtps`）只在转发 config 里出现。
   两个栈都随树构建，因此不再有"库缺失就跳过后端"这条路径。
-- 消息定义：只有 IDL（`astra_idl_gen` + idlc，见 docs/03 D22），因此构建期不再探测 protobuf/protoc。
+- 消息定义：只有 IDL（`idl_msgs_gen` + idlc，见 docs/03 D22），因此构建期不再探测 protobuf/protoc。
 
 ## 10. 测试策略
 

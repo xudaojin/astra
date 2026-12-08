@@ -20,7 +20,7 @@ endif ()
 find_package(Threads REQUIRED)
 
 # --- the parameter-event message package (astra.parameters.v1) ----------------
-# Its own target, like every other message package: astra_idl_gen emits the C++ structs,
+# Its own target, like every other message package: idl_msgs_gen emits the C++ structs,
 # the schema tables and the IdlTypeSupportOps table of every type, idlc -l c the DDS
 # descriptors (docs/07-idl-first-roadmap.md). TYPE_SUPPORT_BRIDGE adds
 # <stem>_type_support.cc, without which the event type could not be published

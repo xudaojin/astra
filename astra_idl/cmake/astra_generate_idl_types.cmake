@@ -15,7 +15,7 @@ include(GNUInstallDirs)
 #                          IDLS <a.idl> [<b.idl> ...]
 #                          [INCLUDE_DIRS <dir> ...])
 #
-# Runs astra_idl_gen over every .idl listed in IDLS, inside the build tree:
+# Runs idl_msgs_gen over every .idl listed in IDLS, inside the build tree:
 #   * one header per type                      <full::name>.hpp
 #   * one schema table per input .idl file     <stem>_types.cc
 #   * the type registry                        types/index.json
@@ -63,7 +63,7 @@ include(GNUInstallDirs)
 #
 #   ASTRA_IDL_INCLUDE_DIRS   the .idl roots of the package. They join the -I list of
 #                            BOTH tools, so an #include "x.idl" of a sibling package
-#                            resolves in astra_idl_gen (the preprocessor) and in idlc.
+#                            resolves in idl_msgs_gen (the preprocessor) and in idlc.
 #   ASTRA_IDL_HEADER_DIRS    the generated header directories. They join this target's
 #                            include path as BUILD_INTERFACE, which is what makes the
 #                            generated header of a type find the generated header of the
@@ -93,25 +93,25 @@ function(astra_generate_idl_types)
     endif ()
 
     # In-tree builds run the generator through its target; a consumer that only has
-    # the installed package has bin/astra_idl_gen instead.
-    if (TARGET astra_idl_gen)
-        set(_astra_idl_gen_command "$<TARGET_FILE:astra_idl_gen>")
-        set(_astra_idl_gen_dep astra_idl_gen)
+    # the installed package has bin/idl_msgs_gen instead.
+    if (TARGET idl_msgs_gen)
+        set(_idl_msgs_gen_command "$<TARGET_FILE:idl_msgs_gen>")
+        set(_idl_msgs_gen_dep idl_msgs_gen)
     else ()
         get_filename_component(_astra_prefix_hint
             "${ASTRA_GENERATE_IDL_TYPES_FILE_DIR}/../../.." ABSOLUTE)
         find_program(ASTRA_IDL_GEN_EXECUTABLE
-            NAMES astra_idl_gen
+            NAMES idl_msgs_gen
             HINTS "${_astra_prefix_hint}" ${CMAKE_PREFIX_PATH} ${CMAKE_INSTALL_PREFIX}
             PATH_SUFFIXES bin)
         if (NOT ASTRA_IDL_GEN_EXECUTABLE)
             message(FATAL_ERROR
-                "astra_generate_idl_types(${ARG_TARGET}): neither the 'astra_idl_gen' target nor an "
-                "installed astra_idl_gen executable was found. Set ASTRA_IDL_GEN_EXECUTABLE or add "
+                "astra_generate_idl_types(${ARG_TARGET}): neither the 'idl_msgs_gen' target nor an "
+                "installed idl_msgs_gen executable was found. Set ASTRA_IDL_GEN_EXECUTABLE or add "
                 "astra_idl to this build.")
         endif ()
-        set(_astra_idl_gen_command "${ASTRA_IDL_GEN_EXECUTABLE}")
-        set(_astra_idl_gen_dep "")
+        set(_idl_msgs_gen_command "${ASTRA_IDL_GEN_EXECUTABLE}")
+        set(_idl_msgs_gen_dep "")
     endif ()
 
     # A sub directory per target: two targets may generate from the same .idl.
@@ -202,8 +202,8 @@ function(astra_generate_idl_types)
         # for the translation unit the opt in flag adds to the target.
         OUTPUT ${_idl_sources} ${_idl_bridge_sources}
         COMMAND "${CMAKE_COMMAND}" -E make_directory "${_gen_dir}"
-        COMMAND ${_astra_idl_gen_command} -o "${_gen_dir}" ${_include_flags} ${_absolute_idls}
-        DEPENDS ${_absolute_idls} ${_astra_idl_gen_dep}
+        COMMAND ${_idl_msgs_gen_command} -o "${_gen_dir}" ${_include_flags} ${_absolute_idls}
+        DEPENDS ${_absolute_idls} ${_idl_msgs_gen_dep}
         COMMENT "astra_idl: generating IDL types, schema tables and type registry for '${ARG_TARGET}'"
         VERBATIM)
 
@@ -266,7 +266,7 @@ function(astra_generate_idl_types)
     # that descriptor is what idlc -l c generates. The same .idl therefore runs
     # through two tools at build time:
     #
-    #   astra_idl_gen  -> the C++ structs and the schema tables (the XCDR1 codec)
+    #   idl_msgs_gen   -> the C++ structs and the schema tables (the XCDR1 codec)
     #   idlc -l c      -> the C structs and the dds_topic_descriptor_t (the DDS type)
     #
     # and the generated headers refer to the descriptor through the flattened C

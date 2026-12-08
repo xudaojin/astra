@@ -271,7 +271,7 @@ if (ASTRA_BUILD_TESTS)
     # --- typed topic (docs/design/astra_rmw_fastrtps_cpp.md "typed topic") ------------
     #
     # The fixture is generated from one .idl at build time, exactly like the IDL tests of
-    # astra_typesupport: astra_idl_gen produces the C++ structs and the schema tables the
+    # astra_typesupport: idl_msgs_gen produces the C++ structs and the schema tables the
     # encoder reads, and idlc -l c produces the dds_topic_descriptor_t the Cyclone backend
     # registers for the very same type -- which is what the cross backend typed run needs.
     #

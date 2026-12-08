@@ -131,9 +131,9 @@ S6-2 完成码器修复 + 基础设施删除 + 文档收口。
 
 | protobuf 类型名 | IDL 中可行的名字 | 原因 |
 |---|---|---|
-| `String`（std_msgs 对应物） | `_String`（生成的类型名仍是 `String`） | IDL 标识符大小写不敏感，`struct String` 与内建 `string` 是同一标识符；用标准转义标识符（前导下划线）即可，idlc 与 astra_idl_gen 都会去掉它，所以不需要改名 |
+| `String`（std_msgs 对应物） | `_String`（生成的类型名仍是 `String`） | IDL 标识符大小写不敏感，`struct String` 与内建 `string` 是同一标识符；用标准转义标识符（前导下划线）即可，idlc 与 idl_msgs_gen 都会去掉它，所以不需要改名 |
 | 字段名 `sequence` | `sequence_number` | 同一规则作用于**成员名**：`sequence` 是容器关键字（`examples/external_consumer/idl/sensor.idl` 实测报错） |
 | 字段名 `namespace` | `namespace_` | 同上（列表：`string sequence struct union enum interface module attribute const long short double float boolean char octet any switch case default readonly namespace …`） |
 
-实测：直接写 `struct String` 会在 `std_string.idl:9:8` 报 syntax error；写成 `struct _String` 后 idlc 与 astra_idl_gen 都接受，生成 `struct String` 与 type_name `astra::demo::strings::String`（`examples/idl/std_string.idl` 已按此改回）。
+实测：直接写 `struct String` 会在 `std_string.idl:9:8` 报 syntax error；写成 `struct _String` 后 idlc 与 idl_msgs_gen 都接受，生成 `struct String` 与 type_name `astra::demo::strings::String`（`examples/idl/std_string.idl` 已按此改回）。
 这是一条**必须在迁移表里写明**的规则：凡与 IDL 关键字同名的类型/字段都要改名（`string`/`sequence`/`struct`/`union`/`enum`/`interface`/`module`/`attribute`/`const`/`long`/`short`/`double`/`float`/`boolean`/`char`/`octet`/`any`/`switch`/`case`/`default`/`readonly` 等）。

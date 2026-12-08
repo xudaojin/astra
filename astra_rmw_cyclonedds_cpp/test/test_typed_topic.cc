@@ -22,7 +22,7 @@
 // carrying the XCDR1 bytes astra::typesupport::TypeSupport<T> produces.
 //
 // The fixture test/idl/typed_topic.idl is compiled twice at build time, exactly as an
-// application's .idl is: astra_idl_gen gives the C++ structs and the schema tables (i.e.
+// application's .idl is: idl_msgs_gen gives the C++ structs and the schema tables (i.e.
 // the bounded decoder of §3.7) and idlc -l c gives the C structs and the
 // dds_topic_descriptor_t the topic is created from. astra_typesupport is therefore a TEST
 // ONLY link dependency of this binary: the module itself includes only the schema ABI

@@ -6,7 +6,7 @@
 //
 // They exist so the module's tests can compile real generated output and prove that
 // the frozen generated-code contract (docs/design/astra_typesupport.md §3.4) works:
-// the astra_idl_gen ops table, the TypeSupportPtr adapter built from it, message
+// the idl_msgs_gen ops table, the TypeSupportPtr adapter built from it, message
 // creation through MessageDeleter and an end-to-end round trip. Real messages are
 // produced by astra_idl from the user's own .idl files; nothing here is installed.
 //

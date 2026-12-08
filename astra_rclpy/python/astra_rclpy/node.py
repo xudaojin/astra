@@ -29,7 +29,7 @@ The shape is rclpy's (docs/design/astra_rclpy.md section 4):
     generic = node.create_generic_subscription('/chatter', type_name, schema_hash, 10)
     timer = node.create_timer(0.5, tick)
 
-The message class is a generated one (astra_idl_gen --python-out): it carries the type
+The message class is a generated one (idl_msgs_gen --python-out): it carries the type
 name, the schema hash and the schema document, which is all a publisher needs to hand
 bytes to astra_rcl_publish_serialized() and a subscription needs to turn the bytes it
 took back into an instance of that class.

@@ -22,7 +22,7 @@
 // exactly the bytes Cyclone DDS produces.
 //
 // The two sides come from the same .idl files and are compared in one process:
-//   * astra_idl_gen  -> the C++ structs + schema tables our codec consumes
+//   * idl_msgs_gen  -> the C++ structs + schema tables our codec consumes
 //   * idlc -l c      -> the C structs + dds_topic_descriptor_t Cyclone's CDR stream
 //                       writer consumes (dds_stream_write_sample, encoding version 1)
 // Both are generated at build time from the files listed in CMakeLists.txt, so the

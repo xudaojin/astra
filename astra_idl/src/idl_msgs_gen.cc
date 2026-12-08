@@ -28,7 +28,7 @@ namespace
 
     void print_usage()
     {
-        std::fprintf(stderr, "usage: astra_idl_gen -o <out_dir> [-I <dir>]... [--python-out <dir>]\n"
+        std::fprintf(stderr, "usage: idl_msgs_gen -o <out_dir> [-I <dir>]... [--python-out <dir>]\n"
                              "                   [--python-module <name>] <file.idl>...\n");
         std::fprintf(stderr,
                      "  -o <out_dir>           directory that receives one header per type, <stem>_types.cc and\n"
@@ -59,7 +59,7 @@ int main(int argc, char** argv)
         {
             if (index + 1 >= argc)
             {
-                std::fprintf(stderr, "astra_idl_gen: error: '%s' needs a value\n", argument.c_str());
+                std::fprintf(stderr, "idl_msgs_gen: error: '%s' needs a value\n", argument.c_str());
                 print_usage();
                 return 2;
             }
@@ -93,7 +93,7 @@ int main(int argc, char** argv)
         }
         if (!argument.empty() && argument.front() == '-')
         {
-            std::fprintf(stderr, "astra_idl_gen: error: unknown option '%s'\n", argument.c_str());
+            std::fprintf(stderr, "idl_msgs_gen: error: unknown option '%s'\n", argument.c_str());
             print_usage();
             return 2;
         }
@@ -110,14 +110,14 @@ int main(int argc, char** argv)
         astra::idl::generate_idl(idl_files, include_dirs, output_dir, python_output_dir, python_module_name);
     for (const std::string& written : result.written)
     {
-        std::printf("astra_idl_gen: generated '%s'\n", written.c_str());
+        std::printf("idl_msgs_gen: generated '%s'\n", written.c_str());
     }
     if (!result.ok())
     {
-        std::fprintf(stderr, "astra_idl_gen: error: %s\n", result.error.c_str());
+        std::fprintf(stderr, "idl_msgs_gen: error: %s\n", result.error.c_str());
         return 1;
     }
-    std::printf("astra_idl_gen: %zu file(s) written for %zu type(s)\n", result.written.size(),
+    std::printf("idl_msgs_gen: %zu file(s) written for %zu type(s)\n", result.written.size(),
                 result.type_names.size());
     return 0;
 }

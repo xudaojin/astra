@@ -303,7 +303,7 @@ typed 入口（那是 `docs/design/astra_rmw.md` 的接口变更，不在本模�
 
 **测试**：§7.1 `typed_topic`、§7.2a `cross_process_typed`。两个用例的 fixture
 （`examples/idl/status.idl` 的 `DeviceInfo` 与 `test/idl/typed_topic.idl`）在构建期走**同一套**两个工具：
-`astra_idl_gen`（C++ 类型 + schema 表，即 §3.7 的解码器）与 `idlc -l c`（C 结构体 +
+`idl_msgs_gen`（C++ 类型 + schema 表，即 §3.7 的解码器）与 `idlc -l c`（C 结构体 +
 `dds_topic_descriptor_t`）。断言 `dds_get_type_name()` 与图查询给出的都是业务类型名。
 
 **测试期依赖**：这些测试二进制链接 `astra::typesupport`（仅测试），解码器用真实现；订阅端的半个进程
@@ -782,7 +782,7 @@ ASAN+UBSAN 下全绿，而不是"能跑"：它们断言的是"返回错误码且
 cd /home/waytous/workspace/astra
 
 # 1) 配置 + 构建 + 零警告
-#    astra_idl 与 astra_typesupport 在这里是必需项：typed topic 的测试要用 astra_idl_gen 生成 C++ 类型与
+#    astra_idl 与 astra_typesupport 在这里是必需项：typed topic 的测试要用 idl_msgs_gen 生成 C++ 类型与
 #    schema 表，并从 astra_typesupport 取真实的有界解码器（仅测试期链接；插件与 core 不链接它）
 cmake -S . -B build-cy -G Ninja \
   -DASTRA_ONLY="astra_cyclonedds;astra_rcutils;astra_idl;astra_typesupport;astra_rmw;astra_rmw_cyclonedds_cpp"

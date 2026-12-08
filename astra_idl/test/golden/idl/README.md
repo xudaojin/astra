@@ -1,6 +1,6 @@
 # golden/idl/ —— IDL 生成路径的基准文件
 
-这里的 `.hpp` / `.cc` **不是手写代码**，是 `astra_idl_gen` 的逐字节输出基准，
+这里的 `.hpp` / `.cc` **不是手写代码**，是 `idl_msgs_gen` 的逐字节输出基准，
 由 CTest `astra_idl.idl_golden` 断言"生成器输出 == 这些文件"。
 
 两批输入，各一批基准：
@@ -23,9 +23,9 @@ clang-format 的换行与对齐取决于整行宽度，靠字符串模板精确�
 
 ## 如何更新
 
-    cmake --build <build> --target astra_idl_gen
-    <build>/astra_idl/astra_idl_gen -o astra_idl/test/golden/idl spike/idl_first/status.idl
-    <build>/astra_idl/astra_idl_gen -o astra_idl/test/golden/idl/annotated astra_idl/test/idl/annotated.idl
+    cmake --build <build> --target idl_msgs_gen
+    <build>/astra_idl/idl_msgs_gen -o astra_idl/test/golden/idl spike/idl_first/status.idl
+    <build>/astra_idl/idl_msgs_gen -o astra_idl/test/golden/idl/annotated astra_idl/test/idl/annotated.idl
 
 只在**有意**改动生成格式（或有意改 `status.idl`）时做。提交前确认
 `ctest -R astra_idl` 全绿。

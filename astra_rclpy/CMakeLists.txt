@@ -9,10 +9,10 @@
 # There is no C++ library here on purpose: codec, registry and message classes work in a
 # process that has no middleware at all (rcl.py loads libastra_rcl.so on first use), so a
 # build without astra_rcl still configures, installs and tests this module. The cases that
-# need generated message classes are registered when astra_idl_gen is part of the build,
+# need generated message classes are registered when idl_msgs_gen is part of the build,
 # and the middleware cases when astra_rcl plus a backend are.
 #
-# Dependencies: Python3. Optional: astra_idl_gen (message generation), astra_rcl plus a
+# Dependencies: Python3. Optional: idl_msgs_gen (message generation), astra_rcl plus a
 # backend plugin (the node and two process cases).
 
 if (NOT COMMAND astra_add_module)
@@ -61,8 +61,8 @@ _astra_rclpy_add_python_case(codec test_codec.py ${_astra_rclpy_python_environme
 _astra_rclpy_add_python_case(registry test_registry.py ${_astra_rclpy_python_environment})
 _astra_rclpy_add_python_case(message test_message.py ${_astra_rclpy_python_environment})
 
-if (NOT TARGET astra_idl_gen)
-    message(STATUS "astra_rclpy: no astra_idl_gen in this build; the generated message classes "
+if (NOT TARGET idl_msgs_gen)
+    message(STATUS "astra_rclpy: no idl_msgs_gen in this build; the generated message classes "
         "and their cases are skipped")
     return()
 endif ()
@@ -81,14 +81,14 @@ file(MAKE_DIRECTORY "${_astra_rclpy_python_dir}")
 add_custom_command(
     OUTPUT "${_astra_rclpy_python_dir}/chatter.py"
     COMMAND ${CMAKE_COMMAND} -E make_directory "${CMAKE_CURRENT_BINARY_DIR}/generated/chatter"
-    COMMAND $<TARGET_FILE:astra_idl_gen>
+    COMMAND $<TARGET_FILE:idl_msgs_gen>
             -o "${CMAKE_CURRENT_BINARY_DIR}/generated/chatter"
             -I "${CMAKE_SOURCE_DIR}/examples/python"
             --python-out "${_astra_rclpy_python_dir}"
             --python-module chatter
             "${CMAKE_SOURCE_DIR}/examples/python/chatter.idl"
-    DEPENDS astra_idl_gen "${CMAKE_SOURCE_DIR}/examples/python/chatter.idl"
-    COMMENT "astra_idl_gen: Python message classes of chatter.idl"
+    DEPENDS idl_msgs_gen "${CMAKE_SOURCE_DIR}/examples/python/chatter.idl"
+    COMMENT "idl_msgs_gen: Python message classes of chatter.idl"
     VERBATIM)
 add_custom_target(astra_rclpy_example_messages ALL
     DEPENDS "${_astra_rclpy_python_dir}/chatter.py")
@@ -101,14 +101,14 @@ add_custom_command(
            "${_astra_rclpy_python_dir}/rclpy_codec.py"
            "${_astra_rclpy_codec_gen}/types/index.json"
     COMMAND ${CMAKE_COMMAND} -E make_directory "${_astra_rclpy_codec_gen}"
-    COMMAND $<TARGET_FILE:astra_idl_gen>
+    COMMAND $<TARGET_FILE:idl_msgs_gen>
             -o "${_astra_rclpy_codec_gen}"
             -I "${_astra_rclpy_idl_dir}"
             --python-out "${_astra_rclpy_python_dir}"
             --python-module rclpy_codec
             "${_astra_rclpy_idl_dir}/rclpy_codec.idl"
-    DEPENDS astra_idl_gen "${_astra_rclpy_idl_dir}/rclpy_codec.idl"
-    COMMENT "astra_idl_gen: C++ schema table and Python classes of rclpy_codec.idl"
+    DEPENDS idl_msgs_gen "${_astra_rclpy_idl_dir}/rclpy_codec.idl"
+    COMMENT "idl_msgs_gen: C++ schema table and Python classes of rclpy_codec.idl"
     VERBATIM)
 
 # The C++ half of the cross language case: the generated schema table in a library and the

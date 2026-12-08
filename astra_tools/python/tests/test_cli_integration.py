@@ -766,7 +766,7 @@ class NodeCommandCase(unittest.TestCase):
     def testTheHeartbeatTypeIsAnInstalledIdlDocument(self):
         """The channel is decoded through the registry, so the registry describes it.
 
-        What the node half reads is the document astra_idl_gen wrote for
+        What the node half reads is the document idl_msgs_gen wrote for
         astra_rclcpp/idl/graph.idl: the member names below are the assertion that the
         tool took them from the installed type and not from a reader of its own.
         """

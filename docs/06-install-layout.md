@@ -4,7 +4,7 @@
 
 ```text
 /opt/astra/
-├── bin/                          # astra_gen, idlc(fast/cyclone 各自的工具)
+├── bin/                          # astra, idl_msgs_gen, idlc(fast/cyclone 各自的工具)
 ├── include/
 │   ├── astra/<模块>/…            # Astra 公开头
 │   └── dds/…、fastdds/…          # vendored DDS 的头

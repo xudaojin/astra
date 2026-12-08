@@ -18,7 +18,7 @@ ROS 2 `std_msgs/msg` 的 Astra 对应物：30 个常用消息的 **IDL 包**，�
 ## 2. 为什么有 10 个名字不一样
 
 IDL 关键字**大小写不敏感**，名字等于内建类型名的 struct 直接是语法错误（`idlc` 与我们自己的
-`astra_idl_gen` 用的是同一个 Cyclone 前端）。ROS 2 自己的 `Int8.idl` 过不了 idlc：
+`idl_msgs_gen` 用的是同一个 Cyclone 前端）。ROS 2 自己的 `Int8.idl` 过不了 idlc：
 
     $ idlc -l c -o /tmp/y ROS 2 Jazzy 的 std_msgs/msg/Int8.idl
     …/Int8.idl:13:12: syntax error

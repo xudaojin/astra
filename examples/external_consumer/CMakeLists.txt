@@ -5,7 +5,7 @@
 # Astra sources.
 #
 # The message types are IDL (docs/07-idl-first-roadmap.md): astra_generate_idl_types()
-# runs the *installed* bin/astra_idl_gen and bin/idlc, so the consumer needs no source
+# runs the *installed* bin/idl_msgs_gen and bin/idlc, so the consumer needs no source
 # tree of ours -- only the prefix. TYPE_SUPPORT_BRIDGE is what gives the generated types
 # a TypeSupportPtr, i.e. what makes them publishable.
 #

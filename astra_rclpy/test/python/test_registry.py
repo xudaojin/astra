@@ -149,7 +149,7 @@ class DuplicateTypeBehaviourTest(DuplicateTypeTest):
 
 
 class InstalledRegistryTest(unittest.TestCase):
-    """The registry astra_idl_gen wrote, the one a real process reads."""
+    """The registry idl_msgs_gen wrote, the one a real process reads."""
 
     def setUp(self):
         self.directory = os.environ.get("ASTRA_RCLPY_REGISTRY")

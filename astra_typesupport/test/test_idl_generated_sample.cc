@@ -33,7 +33,7 @@
 #include "astra_msg_v1_VehicleState.hpp"
 #include "astra_msg_v1_WheelSpeed.hpp"
 
-// The frozen contract of the code astra_idl_gen emits: one IdlTypeSupportOps table per
+// The frozen contract of the code idl_msgs_gen emits: one IdlTypeSupportOps table per
 // type, every pointer set, naming the type the generated header describes, and usable
 // through the TypeSupportPtr adapter that astra_rclcpp hands to the runtime
 // (docs/design/astra_typesupport.md §3.4, §9.10).

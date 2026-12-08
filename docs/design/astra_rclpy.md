@@ -42,7 +42,7 @@
   （`astra_rcl` 目前也没有 service/action）。
 - **不做 RMW 层的 Python 绑定**：只用 C ABI 已经导出的能力；缺的能力明确报“不支持”（§9），不自己造。
 - **不做性能优化**：每样本的编解码是纯 Python（量级见 §9.1）；要更快就把编解码下沉成 C ABI，本期不做。
-- **不做类型自省**：没有 rosidl 的 `rosidl_runtime_py`/`get_message`，消息类只能由 `astra_idl_gen` 生成。
+- **不做类型自省**：没有 rosidl 的 `rosidl_runtime_py`/`get_message`，消息类只能由 `idl_msgs_gen` 生成。
 - **不提供 `rclpy` 兼容垫片**（`import rclpy` 不会指向这里）：两个栈可以同时安装，互不干扰。
 ## 2. 分层与依赖
 
@@ -72,7 +72,7 @@
 | 模块 | 允许依赖 | 禁止依赖 |
 |---|---|---|
 | `astra_rclpy`（运行期） | `astra_rcl`（经 ctypes dlopen） | astra_typesupport / protobuf / 任何 DDS SDK，**不链接** |
-| `astra_rclpy`（构建期） | `astra_idl_gen`（生成消息类与注册表） | 无 |
+| `astra_rclpy`（构建期） | `idl_msgs_gen`（生成消息类与注册表） | 无 |
 
 - 与 `astra_rclcpp` 的关系：**并列**，互不依赖。两者都用 `astra_rcl`；差别是“编译期类型” vs “运行期字节”。
 - 与 `astra_tools` 的关系：**工具建在本模块上**。工具此前自带一份 ctypes 绑定、注册表与解码器
@@ -80,7 +80,7 @@
   （注册表合并规则、解码错误文案、返回值映射）；随后工具的 topic 半边改为只依赖本模块，
   `astra_tools` 里不再有任何 C ABI 绑定（`docs/design/astra_tools.md` §4.4 的静态用例守着这一点）。
   node 半边读的心跳仍是 protobuf，等 S6a 把它迁成 IDL 类型后再按 topic 的方式读。
-- **构建期可选**：`astra_rclpy/CMakeLists.txt` 在没有 `astra_idl_gen` 时只装包、不生成消息类与测试；
+- **构建期可选**：`astra_rclpy/CMakeLists.txt` 在没有 `idl_msgs_gen` 时只装包、不生成消息类与测试；
   在没有 `astra_rcl`/后端的构建里，纯 Python 的三个用例（codec/registry/message）照样跑。
 
 ### 2.1 为什么 import 时不加载 .so
@@ -206,7 +206,7 @@ node.create_publisher(Chatter, "/sensors", profile)
 ### 5.1 生成（由 IDL，不许手写）
 
 ```bash
-astra_idl_gen -o <cpp-out> -I <idl-dir> --python-out <py-out> --python-module <module> <file.idl>
+idl_msgs_gen -o <cpp-out> -I <idl-dir> --python-out <py-out> --python-module <module> <file.idl>
 ```
 
 - 与 C++ 头、schema 表、类型注册表（`types/*.json`）**同一次生成、同一份 TypeModel**：Python 类不是第二套类型模型，
@@ -363,7 +363,7 @@ spin_once(timeout):
 并额外断言“同一值两边写出的字节相同”——这比“都能往返”更强：布局差异即使两边都能自洽地读回来，也会在那里露出来。
 
 `test_node.py` 与 `python_examples` 只在构建里有 `astra_rcl` 与一个后端时注册；`python_codec`/`python_registry`/
-`python_message` 只要求 `astra_idl_gen`。所有 Python 用例都用标准库 `unittest`（不引入第三方依赖），
+`python_message` 只要求 `idl_msgs_gen`。所有 Python 用例都用标准库 `unittest`（不引入第三方依赖），
 CTest 用 `python3 -m unittest discover` 一文件一条用例跑。
 
 ## 9. 限制与差异

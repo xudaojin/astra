@@ -38,7 +38,7 @@ docs/design/astra_rmw_cyclonedds_cpp.md
     ctest --test-dir build-cy --output-on-failure
 
 `astra_idl` 与 `astra_typesupport` 在上面这条命令里是**测试期**依赖：typed topic 的用例要用
-`astra_idl_gen` 从 fixture `.idl` 生成 C++ 类型与 schema 表，并从 `astra_typesupport` 取真实的有界解码器
+`idl_msgs_gen` 从 fixture `.idl` 生成 C++ 类型与 schema 表，并从 `astra_typesupport` 取真实的有界解码器
 （放一个 accept-all 的桩等于把闸门拆掉）。插件 `.so` 与 `astra_rmw_cyclonedds_cpp_core` 不链接它们，
 导出集里 `astra::rmw_cyclonedds_cpp` 仍然只依赖 `astra::rmw`（设计文档 §2.3、§3.7）。
 

@@ -25,7 +25,7 @@
 4. 提供 `astra_generate_messages(TARGET … PROTOS … [INCLUDE_DIRS …])` CMake 函数：构建目录内生成
    全部产物、自动建立对 `astra_gen` 的构建依赖、把生成物接入目标。
 5. 保证确定性：输出顺序按 proto 文件名排序、重复运行字节级一致；无消息的文件不产出任何文件。
-6. 唯一路径（IDL-first，见 §9）：`astra_idl_gen` 直接读 `.idl`，生成 C++ 成员结构体与运行期
+6. 唯一路径（IDL-first，见 §9）：`idl_msgs_gen` 直接读 `.idl`，生成 C++ 成员结构体与运行期
    schema 表（`astra::typesupport::TypeDescriptor`，契约见 `docs/08-type-model.md`）与 `types/` 注册表，
    入口是 `astra_generate_idl_types()`。第 1–5 条描述的 protobuf 路径已随 S6-2 删除。
 
@@ -55,7 +55,7 @@
 
 | 依赖                 | 版本/来源                                                               | 用途                                       | 不符合时的行为           |
 |--------------------|---------------------------------------------------------------------|------------------------------------------|-------------------|
-| Cyclone IDL AST（`libcycloneddsidl`） | vendored Cyclone DDS 11.0.1 的 stage（`-DASTRA_IDL_CYCLONE_STAGE=` 可换外部安装） | `astra_idl_gen` 解析 `.idl`（§2.4） | 配置期 `FATAL_ERROR` |
+| Cyclone IDL AST（`libcycloneddsidl`） | vendored Cyclone DDS 11.0.1 的 stage（`-DASTRA_IDL_CYCLONE_STAGE=` 可换外部安装） | `idl_msgs_gen` 解析 `.idl`（§2.4） | 配置期 `FATAL_ERROR` |
 
 protobuf（`libprotobuf` + `protoc`）的两行已在 S6-2 删除（docs/03 D22）：本模块不再有 protobuf 依赖，
 也不再需要 protoc 插件（`protoc-gen-astra`）这条路。
@@ -75,7 +75,7 @@ protoc 只负责产出 descriptor set，Astra 侧的全部代码生成在本进�
 依赖方向：
 
 ```
-.idl --(libcycloneddsidl)--> astra_idl_gen --(写出)--> <stem>.hpp / <stem>_types.cc /
+.idl --(libcycloneddsidl)--> idl_msgs_gen --(写出)--> <stem>.hpp / <stem>_types.cc /
                                                           <stem>_type_support.cc / types/*.json
                                                                   |
                                                         (被编译，链接 astra::typesupport)
@@ -761,7 +761,7 @@ rm -rf build-idl
 
 | | protobuf 路径 | IDL 路径 |
 |---|---|---|
-| 入口可执行文件 | `astra_gen` | `astra_idl_gen` |
+| 入口可执行文件 | `astra_gen` | `idl_msgs_gen` |
 | CMake 函数 | `astra_generate_messages()` | `astra_generate_idl_types()` |
 | 输入 | `FileDescriptorSet`（protoc 产出） | `.idl`（内部先用 `cpp -x c -E` 展开 `#include`） |
 | 输出 | `<stem>.astra.hpp` / `.cc` | 每类型一个 `<full::name>.hpp` + 每输入一份 `<stem>_types.cc` |
@@ -915,7 +915,7 @@ S5 改写 examples 时才决定谁退场。
 - 必须在 `add_executable()` / `add_library()` 之后调用（同 `astra_generate_messages`）；
   两种函数可以在同一个目标上并存。
 - 消费者需要能 `#include <astra/idl/idl_type_descriptor.hpp>`（安装物里带）。
-- 树内用 `astra_idl_gen` 目标；只有安装包时回退 `find_program(astra_idl_gen)`（与 protobuf 路径同构）。
+- 树内用 `idl_msgs_gen` 目标；只有安装包时回退 `find_program(idl_msgs_gen)`（与 protobuf 路径同构）。
 - `IDLS` 要列出该目标需要的每个 `.idl`：重复列同一批文件不会重复生成（§9.3 第 4 条）。
 - **同一批 `.idl` 还会跑一次 `idlc -l c`**（§9.10）：C 代码写进 `<gen_dir>/dds/`、作为源文件编进目标，
   该目录设为 `SYSTEM PUBLIC` include 目录（测试要 `#include "status.h"` 才能拼出 C 样本）。因此目标
@@ -932,7 +932,7 @@ S5 改写 examples 时才决定谁退场。
 
 ### 9.7 诊断与拒绝矩阵
 
-所有拒绝都写 `<file>:<line>: <原因>` 到 stderr，`astra_idl_gen` 退出码 1（用法错误 2）：
+所有拒绝都写 `<file>:<line>: <原因>` 到 stderr，`idl_msgs_gen` 退出码 1（用法错误 2）：
 
 | 输入 | 行为 |
 |---|---|
@@ -981,10 +981,10 @@ IDL 类型要**成为**一个真实 DDS 类型，只差一份 `dds_topic_descrip
 这是 `idlc -l c` 的产物，本模块不自己算 cdr ops（`docs/07-idl-first-roadmap.md` §8.4 第 3 条）。
 于是同一个 `.idl` 在一次构建里走两条互不干扰的生成路径，两条都以它为准：
 
-    x.idl ──astra_idl_gen──►  C++ 结构体 + schema 表（XCDR1 码器的输入）
+    x.idl ──idl_msgs_gen───►  C++ 结构体 + schema 表（XCDR1 码器的输入）
       └───idlc -l c────────►  C 结构体 + dds_topic_descriptor_t（DDS 类型的身份）
 
-| 方面 | `astra_idl_gen` | `idlc -l c` |
+| 方面 | `idl_msgs_gen` | `idlc -l c` |
 |---|---|---|
 | 产物 | `<full::name>.hpp`（每类型）+ `<stem>_types.cc`（每输入） | `<stem>.h` / `<stem>.c`（每输入） |
 | 落在哪 | `<gen_dir>/` | `<gen_dir>/dds/` |
@@ -1050,7 +1050,7 @@ JSON 里没有 schema 表里没有的东西，也没有反过来。
     <out>/types/index.json                   type_name -> <stem>/<mangled>.json
     <out>/types/<idl-stem>/<mangled>.json    每类型一个
 
-`<out>` 是 `astra_idl_gen -o` 的目录（构建期即 `<gen_dir>`）。`<mangled>` 与头文件名同源
+`<out>` 是 `idl_msgs_gen -o` 的目录（构建期即 `<gen_dir>`）。`<mangled>` 与头文件名同源
 （全限定名把 `::` 换成 `_`），`<idl-stem>` 与 `idl_file` 取该类型的**归属输入**（§9.3 第 4 条：
 声明它的输入，或第一个把它 `#include` 进来的输入），所以目录名永远是"定义它的那份
 `<stem>_types.cc`"的 stem。`index.json` 的条目按类型名排序，因此索引与 `IDLS` 的列出顺序无关；

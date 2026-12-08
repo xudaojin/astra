@@ -392,7 +392,7 @@ docs/design/astra_rmw_fastrtps_cpp.md §1.3/§3.6/§4.6/§7/§8.7）。
 | 面 | 影响 |
 | --- | --- |
 | `idl_type_support.hpp` | 针对同名冲突的 `#error` **删除**（它已不成立）；同一 TU 可以同时 include 两个头。用例 `astra_typesupport.type_support_handle_tu` 用一个 TU（两头部 + 桥头 + 生成类型）上的 `static_assert` 与"码器/适配器产出同一串字节"钉住这一点（`docs/design/astra_typesupport.md` §9.1） |
-| 生成产物 | **字节不变**：`<stem>_type_support.cc` 与 `test/golden/idl/**` 只写模板名 `TypeSupport<T>`、`TypeSupportPtr` 与 `IdlTypeSupportOps`，从不提擦除类。golden 仍按 README 用 `astra_idl_gen` 重新生成核对（本次 diff 为空） |
+| 生成产物 | **字节不变**：`<stem>_type_support.cc` 与 `test/golden/idl/**` 只写模板名 `TypeSupport<T>`、`TypeSupportPtr` 与 `IdlTypeSupportOps`，从不提擦除类。golden 仍按 README 用 `idl_msgs_gen` 重新生成核对（本次 diff 为空） |
 | 代码面 | `astra_typesupport`、`astra_rcl`、`astra_rmw`、`astra_rclcpp`、两个 rmw 后端、`astra_idl`（注释与生成契约说明）、`astra_tools` 夹具、`examples`。`astra_rclpy` 不涉及（Python 侧没有这个概念，只用到模板名） |
 | 文档 | 本文件与 `docs/design/astra_{typesupport,rcl,rmw,rclcpp}.md`、`docs/08-type-model.md` §3.1 |
 
@@ -408,7 +408,7 @@ docs/design/astra_rmw_fastrtps_cpp.md §1.3/§3.6/§4.6/§7/§8.7）。
 2. `grep -rn "TypeSupportHandle" --include=*.hpp --include=*.cc` 覆盖 `astra_typesupport`、`astra_rcl`、
    `astra_rclcpp` 三个客户端模块、两个 rmw 后端与 golden。
 3. `astra_typesupport.type_support_handle_tu` 通过（同 TU 双头部）；全量 `ctest` 全绿；`cmake --install` 成功，
-   `install/bin` 仍只有 `astra`/`astra_idl_gen`/`idlc`。
+   `install/bin` 仍只有 `astra`/`idl_msgs_gen`/`idlc`。
 
 
 ## D24 日志宏收敛为六个，ProgressName（进程名）进入默认行（2026-12-07）

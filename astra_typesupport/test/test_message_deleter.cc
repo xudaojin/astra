@@ -51,7 +51,7 @@ namespace
     using astra::typesupport::MessageDeleter;
     using astra::typesupport::TypeSupportPtr;
 
-    /// The ops table astra_idl_gen emitted for VehicleState (vehicle_state_type_support.cc).
+    /// The ops table idl_msgs_gen emitted for VehicleState (vehicle_state_type_support.cc).
     const astra::typesupport::IdlTypeSupportOps& vehicle_state_ops()
     {
         return *astra_idl_type_support_ops(static_cast<const VehicleState*>(nullptr));

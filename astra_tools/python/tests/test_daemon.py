@@ -142,6 +142,18 @@ def _stop_process(process):
             stream.close()
 
 
+#: What a diagnostic of this tool looks like on stderr (daemon.py writes "astra: ...").
+#: A middleware that cannot create its transport writes lines of its own into the same
+#: stream on a machine whose /dev/shm is unusable (test_cli_integration.py, the same
+#: condition), so a case that asserts "the tool said nothing" counts these lines.
+_DIAGNOSTIC_PREFIX = "astra: "
+
+
+def _diagnostics(stderr):
+    """The lines this tool wrote to @p stderr, i.e. its own diagnostics."""
+    return [line for line in (stderr or "").splitlines() if line.startswith(_DIAGNOSTIC_PREFIX)]
+
+
 def _socket_path(domain, backend=None):
     """Where the daemon of one domain listens, as section 3.8.1 spells it."""
     import astra_tools.daemon as astra_daemon
@@ -236,7 +248,7 @@ class LifecycleCase(unittest.TestCase):
                      self.env)
         self.assertEqual(0, first.returncode, first.stderr)
         self.assertIn("TOPIC", first.stdout)
-        self.assertIn("starting astra daemon", first.stderr)
+        self.assertEqual([], _diagnostics(first.stderr), "the auto-start said something")
         deadline = time.monotonic() + DISCOVERY_CEILING_SECONDS
         while time.monotonic() < deadline and not daemon_state(
                 self.tool, self.env, LIFECYCLE_DOMAIN).get("running"):
@@ -247,6 +259,25 @@ class LifecycleCase(unittest.TestCase):
                       self.env, 3)
         for value in warm:
             self.assertLessEqual(value, WARM_CEILING_MS, "warm list took %s" % warm)
+
+    def testTheFallbackIsSilentUnlessAsked(self):
+        """The degradation of 3.8.4 says nothing to stderr, and why only on request."""
+        self.assertFalse(os.path.exists(_socket_path(LIFECYCLE_DOMAIN)))
+        quiet = _run(self.tool, ("topic", "list", "--domain-id", str(LIFECYCLE_DOMAIN)),
+                     self.env)
+        self.assertEqual(0, quiet.returncode, quiet.stderr)
+        self.assertIn("TOPIC", quiet.stdout)
+        self.assertEqual([], _diagnostics(quiet.stderr), "the direct path wrote a diagnostic")
+
+        # That command started a daemon for the next one (3.8.4), so a second call would
+        # read a warm answer instead of the degradation this case is about: stop it.
+        stop_daemons(self.tool, self.env, (LIFECYCLE_DOMAIN,))
+        asked = dict(self.env, ASTRA_TOOLS_VERBOSE="1")
+        loud = _run(self.tool, ("topic", "list", "--domain-id", str(LIFECYCLE_DOMAIN)), asked)
+        self.assertEqual(0, loud.returncode, loud.stderr)
+        self.assertIn("the daemon is not answering", loud.stderr)
+        self.assertIn("answering directly", loud.stderr)
+        self.assertIn("TOPIC", loud.stdout)
 
     def testStatusJSONSaysWhetherItRuns(self):
         document = daemon_state(self.tool, self.env, LIFECYCLE_DOMAIN)

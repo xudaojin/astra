@@ -22,7 +22,7 @@
 """The publisher of the Python example pair (docs/design/astra_rclpy.md section 8).
 
 The rclpy "talker", written against astra_rclpy: a timer publishes one Chatter message
-per period, the message class comes from IDL (astra_idl_gen --python-out), and the bytes
+per period, the message class comes from IDL (idl_msgs_gen --python-out), and the bytes
 go through astra_rcl_publish_serialized().
 
 Run it next to listener.py:
@@ -33,7 +33,7 @@ The generated message module (chatter.py) has to be importable: this file is run
 build tree through CTest, which puts it on PYTHONPATH (astra_rclpy/CMakeLists.txt).
 Outside a build tree, generate it yourself and add the directory to PYTHONPATH:
 
-    astra_idl_gen -o /tmp/chatter -I examples/python --python-out /tmp/chatter/py \
+    idl_msgs_gen -o /tmp/chatter -I examples/python --python-out /tmp/chatter/py \
         --python-module chatter examples/python/chatter.idl
     PYTHONPATH=/tmp/chatter/py python3 examples/python/talker.py --count 3
 """

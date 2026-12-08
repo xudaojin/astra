@@ -565,7 +565,9 @@ daemon，目标出现就返回"。`--timeout-ms` 的语义（等多久、超时�
 2. socket 在且连得上（**连接超时 50 ms**）→ 问 daemon，按它的答案输出；
 3. 连不上 → **拉起一个 daemon**（`subprocess.Popen(..., start_new_session=True)`，stdout/stderr 进日志，
    立即返回，不等它），**本次调用仍旧走直连路径**。所以第一次慢一次（还是老的 0.3 s），之后就是毫秒级；
-4. daemon 明确拒绝（`ok:false`）或应答超时 → 打印一行诊断到 stderr，本次调用走直连路径。
+4. daemon 明确拒绝（`ok:false`）或应答超时 → 本次调用走直连路径，**默认不打印任何东西**：
+   降级后结果一样，只是慢，"为什么慢"不是调用者要的答案；只有 `ASTRA_TOOLS_VERBOSE=1` 时才把那一行
+   诊断写进 stderr（不新增命令行选项，补全这种 `quiet` 路径永远不打印）。
 
 拉起本身按"谁负责 spawn"串行化，避免"一串 Tab 起一串进程"——更避免"两个 Tab 起两个 daemon，
 后一个 unlink 前一个的 socket，于是客户端连上的是一个没人应答的文件"：
@@ -581,6 +583,8 @@ daemon，目标出现就返回"。`--timeout-ms` 的语义（等多久、超时�
   而不是每个 Tab 一次）；显式的 `astra daemon start` 不吃这个窗口——用户要的就是现在起来；
 - 例外：socket 文件在、但没人应答（`ECONNREFUSED`）说明上一个 daemon 已经死了，这时**立即重启**，
   不吃那 5 s；这种陈旧文件会被删掉，且**只重试一次**（不是一个删-起循环）；
+- 自动拉起的"正在起 daemon"提示也属于诊断：默认不打印，`ASTRA_TOOLS_VERBOSE=1` 时与第 4 条同进
+  stderr；显式的 `astra daemon start` 不受影响（它的结果本来就是它要说的东西）；
 - 一次 start 等不到应答时报错，而不是沉默：日志路径 + 那个子进程的状态（还活着 / 退码几），
   子进程已经退出时再附上**日志最后 10 行**——一次失败的拉起必须能自证原因（`astra daemon stop`
   对称地等到进程真的消失才说 "stopped"）。
@@ -809,7 +813,7 @@ daemon 的降级**不改变调用者的退码**：daemon 不可用时命令走�
 | `python/tests/publish_fixture.py` | 用 `astra_rclpy.rcl` 的字节级写者按固定频率发一份固定 payload（XCDR1 字节），打一行 `ready pid=...` 后开始发；SIGTERM 正常退出 |
 | `test/codec_fixture.cc` | 用 `TypeSupport<T>::Serialize/Deserialize` 产出一份真实 XCDR1 payload + C++ 侧解出的期望值（`payload.bin` + `expected.json`） |
 | `test/fixture.cc` + `test/idl/tools_test.idl` | 一个**会 spin** 的 rclcpp 节点：发 IDL 类型 `astra::fixture::Chatter`（`astra_generate_idl_types` 生成，S6 之前是 protobuf 的 `astra.fixture.Chatter`）、有 1 个写者 1 个读者、心跳 1 Hz（`node list/info/kill` 与 `--raw` 用例用它） |
-| `test/registry/astra_tools_test/` | 类型注册表夹具：**是 `astra_idl_gen` 对 `test/idl/tools_codec.idl` 的输出**（`types/index.json` + `types/tools_codec/*.json`），不是手写副本，所以加载器面对的就是生成器的真实格式 |
+| `test/registry/astra_tools_test/` | 类型注册表夹具：**是 `idl_msgs_gen` 对 `test/idl/tools_codec.idl` 的输出**（`types/index.json` + `types/tools_codec/*.json`），不是手写副本，所以加载器面对的就是生成器的真实格式 |
 
 测试把 `test/registry/astra_tools_test/` 装进一个临时前缀（`<tmp>/share/astra/types/astra_tools_test/`）再跑，
 不依赖机器上装了什么——正是 §3.7 的按包布局。

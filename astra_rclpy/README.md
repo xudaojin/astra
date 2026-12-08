@@ -4,7 +4,7 @@ astra_rcl C ABI 之上的 Python 客户端，对标 `rclpy`。设计文档：`do
 
 ```python
 import astra_rclpy as astra
-from chatter import Chatter          # astra_idl_gen --python-out 生成的类
+from chatter import Chatter          # idl_msgs_gen --python-out 生成的类
 
 astra.init(domain_id=42, backend="fastrtps")
 node = astra.create_node("talker")
@@ -39,7 +39,7 @@ python3 -c "import astra_rclpy; print(astra_rclpy.__version__)"
 ## 消息类从哪来
 
 ```bash
-astra_idl_gen -o /tmp/chatter -I examples/python --python-out /tmp/chatter/py \
+idl_msgs_gen -o /tmp/chatter -I examples/python --python-out /tmp/chatter/py \
     --python-module chatter examples/python/chatter.idl
 PYTHONPATH=/tmp/chatter/py python3 examples/python/talker.py --count 3
 ```

@@ -1,10 +1,10 @@
 # astra_idl: build time generation of C++ types, schema tables and type registries
 # from .idl files.
 #
-#   .idl -> C++ types + runtime schema tables + IdlTypeSupportOps   (astra_idl_gen)
+#   .idl -> C++ types + runtime schema tables + IdlTypeSupportOps    (idl_msgs_gen)
 #        -> the JSON/Python type registry tree                      (same executable)
 #
-# Deliverables: the astra_idl_gen executable, the astra_generate_idl_types() CMake
+# Deliverables: the idl_msgs_gen executable, the astra_generate_idl_types() CMake
 # function and a small library holding the generator core (parsing, code rendering,
 # hashing, file writing) that the executable and the tests share.
 #
@@ -91,14 +91,14 @@ if (TARGET astra_cyclonedds_vendored)
     add_dependencies(astra_idl astra_cyclonedds_vendored)
 endif ()
 
-# astra_idl_gen only calls into astra::idl (the AST library arrives through the
+# idl_msgs_gen only calls into astra::idl (the AST library arrives through the
 # LINK_ONLY propagation of the private dependency), so its link line is the module
 # and nothing else.
-add_executable(astra_idl_gen src/astra_idl_gen.cc)
-astra_target_defaults(astra_idl_gen)
-target_link_libraries(astra_idl_gen PRIVATE astra::idl)
+add_executable(idl_msgs_gen src/idl_msgs_gen.cc)
+astra_target_defaults(idl_msgs_gen)
+target_link_libraries(idl_msgs_gen PRIVATE astra::idl)
 
-# astra_idl_gen lives in bin/ while the module libraries default to bin/../lib: give
+# idl_msgs_gen lives in bin/ while the module libraries default to bin/../lib: give
 # the installed binary an RPATH so "install then run" works without
 # LD_LIBRARY_PATH (only relevant when modules are built SHARED, the default).
 if (IS_ABSOLUTE "${CMAKE_INSTALL_LIBDIR}")
@@ -106,8 +106,8 @@ if (IS_ABSOLUTE "${CMAKE_INSTALL_LIBDIR}")
 else ()
     set(_astra_idl_install_rpath "$ORIGIN/../${CMAKE_INSTALL_LIBDIR}")
 endif ()
-set_target_properties(astra_idl_gen PROPERTIES INSTALL_RPATH "${_astra_idl_install_rpath}")
-install(TARGETS astra_idl_gen RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR} COMPONENT astra_idl)
+set_target_properties(idl_msgs_gen PROPERTIES INSTALL_RPATH "${_astra_idl_install_rpath}")
+install(TARGETS idl_msgs_gen RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR} COMPONENT astra_idl)
 
 install(FILES cmake/astra_generate_idl_types.cmake
     DESTINATION ${ASTRA_CMAKE_INSTALL_DIR}
@@ -146,9 +146,9 @@ if (ASTRA_BUILD_TESTS)
     astra_add_test(MODULE astra_idl NAME idl_frontend SOURCES test/test_idl_frontend.cc)
     astra_add_test(MODULE astra_idl NAME idl_fields SOURCES test/test_idl_fields.cc)
     foreach (_astra_idl_idl_test idl_golden idl_frontend)
-        add_dependencies(astra_idl_${_astra_idl_idl_test}_test astra_idl_gen)
+        add_dependencies(astra_idl_${_astra_idl_idl_test}_test idl_msgs_gen)
         target_compile_definitions(astra_idl_${_astra_idl_idl_test}_test PRIVATE
-            ASTRA_IDL_TEST_IDL_GEN="$<TARGET_FILE:astra_idl_gen>"
+            ASTRA_IDL_TEST_IDL_GEN="$<TARGET_FILE:idl_msgs_gen>"
             ASTRA_IDL_TEST_IDL_GOLDEN_DIR="${CMAKE_CURRENT_SOURCE_DIR}/test/golden/idl"
             ASTRA_IDL_TEST_IDL_FIXTURE_DIR="${CMAKE_CURRENT_SOURCE_DIR}/test/idl"
             ASTRA_IDL_TEST_IDL_STATUS_IDL="${_astra_idl_status_idl}")
@@ -174,9 +174,9 @@ if (ASTRA_BUILD_TESTS)
             "from the examples' status.idl")
     endif ()
     astra_add_test(MODULE astra_idl NAME type_registry SOURCES test/test_type_registry.cc)
-    add_dependencies(astra_idl_type_registry_test astra_idl_gen)
+    add_dependencies(astra_idl_type_registry_test idl_msgs_gen)
     target_compile_definitions(astra_idl_type_registry_test PRIVATE
-        ASTRA_IDL_TEST_IDL_GEN="$<TARGET_FILE:astra_idl_gen>"
+        ASTRA_IDL_TEST_IDL_GEN="$<TARGET_FILE:idl_msgs_gen>"
         ASTRA_IDL_TEST_IDL_FIXTURE_DIR="${CMAKE_CURRENT_SOURCE_DIR}/test/idl"
         ASTRA_IDL_TEST_STATUS_EXAMPLE_IDL="${_astra_idl_status_example}")
     astra_generate_idl_types(TARGET astra_idl_type_registry_test IDLS "${_astra_idl_status_example}")

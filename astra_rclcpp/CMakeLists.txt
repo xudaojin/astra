@@ -59,7 +59,7 @@ astra_add_module(NAME astra_rclcpp
 #
 # The node graph heartbeat needs a message every node can broadcast, so this module
 # owns one .idl (docs/design/astra_rclcpp.md §3.10) and generates it through the IDL
-# path (docs/07-idl-first-roadmap.md): astra_idl_gen emits the C++ structs, the
+# path (docs/07-idl-first-roadmap.md): idl_msgs_gen emits the C++ structs, the
 # schema tables and the type registry of docs/09, idlc -l c the DDS descriptors.
 #
 # The generated translation units join THIS target rather than a message package

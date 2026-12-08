@@ -41,7 +41,7 @@ OMG IDL 的标识符**大小写不敏感**，所以 `struct String` 与内建类
 rosidl 用的是它自己的词法分析器，所以 ROS 2 能反着来）。
 
 IDL 对此有**标准做法**：标识符加前导下划线表示"这就是我想要的名字"，即**转义标识符**。
-实测 `idlc` 与 `astra_idl_gen` 都接受，并且**产出的名字不含下划线**：
+实测 `idlc` 与 `idl_msgs_gen` 都接受，并且**产出的名字不含下划线**：
 
     struct _String { string data; };   →   struct String   /  type_name "astra_std_msgs::msg::String"
 
@@ -131,7 +131,7 @@ IDL 的 module 逐字映射成 C++ 命名空间，所以三层的名字是：
 
   | 属性 | 被谁用 | 为什么 |
   |---|---|---|
-  | `ASTRA_IDL_INCLUDE_DIRS` | `astra_idl_gen` **与** `idlc` 的 `-I` | 两个工具的预处理都要找到被 import 的 `.idl` |
+  | `ASTRA_IDL_INCLUDE_DIRS` | `idl_msgs_gen` **与** `idlc` 的 `-I` | 两个工具的预处理都要找到被 import 的 `.idl` |
   | `ASTRA_IDL_HEADER_DIRS` | 本目标 `PUBLIC`（`BUILD_INTERFACE`） | 生成的 `Header.hpp` include 生成器写出的 `astra_builtin_interfaces_msg_Time.hpp` |
   | `ASTRA_IDL_DDS_DIRS` | 本目标 `SYSTEM PRIVATE` | `idlc` 为 `std_msgs.idl` 写的 `std_msgs.h` 里 include 的是裸文件名 `builtin_interfaces.h`，要能找到被依赖包的 dds 目录 |
 
@@ -259,7 +259,7 @@ ctest --test-dir build-msgs -R astra_std_msgs --output-on-failure
    ```bash
    for n in Header Pose Point Quaternion Twist Vector3; do
        printf 'module probe { module msg {\nstruct %s { long x; };\n}; };\n' "$n" > /tmp/probe_name.idl
-       astra_idl_gen -o /tmp/probe_name /tmp/probe_name.idl > /dev/null 2>&1 || echo "冲突: $n"
+       idl_msgs_gen -o /tmp/probe_name /tmp/probe_name.idl > /dev/null 2>&1 || echo "冲突: $n"
    done
    ```
    `geometry_msgs` 的 `Pose`/`Point`/`Quaternion`/`Twist`/`Vector3` 无冲突；

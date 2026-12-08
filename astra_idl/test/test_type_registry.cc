@@ -17,7 +17,7 @@
  * @email   xudaojin@waytous.com
  * @date    2026-11-05
  *****************************************************************************/
-// The type registry of docs/09-type-registry.md: astra_idl_gen writes it out of the
+// The type registry of docs/09-type-registry.md: idl_msgs_gen writes it out of the
 // same TypeModel the C++ types and the schema tables come from, and this translation
 // unit pins the frozen JSON layout against that model. MatchesTheCompiledSchemaTable
 // closes the loop: the JSON projection and the compiled TypeDescriptor of one .idl
@@ -346,7 +346,7 @@ namespace
         return found == object.object.end() ? nullptr : &found->second;
     }
 
-    /// astra_idl_gen over every .idl of @p idls into @p output: one package, several
+    /// idl_msgs_gen over every .idl of @p idls into @p output: one package, several
     /// input files, which is the shape the package boundary of the registry is about.
     astra_idl_test::CommandResult run_generator_on_all(const std::vector<std::string>& idls,
                                                        const std::string& output)
@@ -359,7 +359,7 @@ namespace
         return astra_idl_test::run_command(command);
     }
 
-    /// astra_idl_gen over one .idl into @p output.
+    /// idl_msgs_gen over one .idl into @p output.
     astra_idl_test::CommandResult run_generator_on(const std::string& idl, const std::string& output)
     {
         return run_generator_on_all({idl}, output);

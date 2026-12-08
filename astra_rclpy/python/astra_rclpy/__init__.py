@@ -36,7 +36,7 @@ The layers (docs/design/astra_rclpy.md section 2):
     astra_rmw                   -- the middleware abstraction
     a DDS backend               -- cyclonedds, fastrtps
 
-A message class is generated from an .idl by astra_idl_gen --python-out; it carries
+A message class is generated from an .idl by idl_msgs_gen --python-out; it carries
 the type name, the schema hash and the schema document, and astra_rclpy.codec turns an
 instance into the bytes astra_rcl_publish_serialized() sends (section 5).
 

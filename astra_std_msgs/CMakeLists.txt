@@ -69,7 +69,7 @@ astra_add_module(NAME astra_std_msgs
 # this function and for the C++ compile (cmake/astra_generate_idl_types.cmake documents
 # the three properties it publishes and this function reads):
 #
-#   * the .idl directory of the dependency joins the -I list of astra_idl_gen AND of
+#   * the .idl directory of the dependency joins the -I list of idl_msgs_gen AND of
 #     idlc, so the #include resolves in both (the generated std_msgs.h names
 #     "builtin_interfaces.h" by its bare name, which is why the dependency's dds
 #     directory also lands on this target's include path);

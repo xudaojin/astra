@@ -66,7 +66,7 @@
 | `astra::rcutils`（`astra/rcutils/error_handling.hpp`）         | 线程局部 error state 与 `ASTRA_RCUTILS_SET_ERROR`                                                               |
 | `Threads::Threads`（pthread）                                  | `std::shared_mutex`（库）与 `std::thread`（测试）的底层实现                                                             |
 | gtest（仅测试）                                                   | 单测框架                                                                                                       |
-| `astra_idl_gen`（仅测试构建期，经 `astra_generate_idl_types`）        | 把 test-only `.idl` 生成成结构体 + schema 表 + ops 表（S6 之前这里是 protoc 生成 `.pb.{h,cc}`） |
+| `idl_msgs_gen`（仅测试构建期，经 `astra_generate_idl_types`）        | 把 test-only `.idl` 生成成结构体 + schema 表 + ops 表（S6 之前这里是 protoc 生成 `.pb.{h,cc}`） |
 
 依赖方向图：
 
@@ -519,7 +519,7 @@ clear()  ：可重复；之后同名可换 hash 重新注册（用于测试与�
 ### 7.2 契约测试
 
 1. **头文件自包含**：`astra_add_header_check` 把 3 个公开头各自编译成一个 TU（`header_self_containment/0..2.cc`）。
-2. **生成代码契约**：S6 之前这一步把手写样例与真实 `protoc` 输出一起编译；现在由 `astra_idl_gen` 在构建期生成 `test/idl/vehicle_state.idl` 的结构体与 ops 表，`generated_sample` 用真实生成表断言 §3.4 的符号形状。
+2. **生成代码契约**：S6 之前这一步把手写样例与真实 `protoc` 输出一起编译；现在由 `idl_msgs_gen` 在构建期生成 `test/idl/vehicle_state.idl` 的结构体与 ops 表，`generated_sample` 用真实生成表断言 §3.4 的符号形状。
    `[[maybe_unused]]` 与静态注册在 `-Wall -Wextra -Wpedantic` 下零警告。
 3. **符号契约**：`nm` 统计的 14 个公开 out-of-line 符号与 §3.7 一致（§8.2 第 6 条）。
 4. **依赖契约**：`nm -u` 中只出现 `astra_rcutils_set_error_state_with_ret`（§8.2 第 7 条）。
@@ -532,7 +532,7 @@ clear()  ：可重复；之后同名可换 hash 重新注册（用于测试与�
   到 `<build>/astra_generated_idl/<target>`（S6 之前这里是 protoc 生成 `vehicle_state.pb.{h,cc}`）。
   生成代码与本模块同选项编译，因此**也在**零警告契约之内——它们是本模块自己的生成器产物。
 
-- **schema hash 的来源**：S6 之前样例里的字面量按线协议 §5 由 `protoc` 的 `FileDescriptorSet` 手工推导；现在每个类型的哈希由 `astra_idl_gen` 生成期算好，写进生成头旁的 `TypeDescriptor` 与 ops 表。
+- **schema hash 的来源**：S6 之前样例里的字面量按线协议 §5 由 `protoc` 的 `FileDescriptorSet` 手工推导；现在每个类型的哈希由 `idl_msgs_gen` 生成期算好，写进生成头旁的 `TypeDescriptor` 与 ops 表。
   本模块只负责校验格式（`is_valid_schema_hash`）并断言「生成头的 descriptor 与 ops 表说的是同一个哈希」。
 
 - **为什么测试里不再替换全局 `operator new`/`operator delete`**：这种替换无法只作用于被测对象——它拦截整个进程，
@@ -729,7 +729,7 @@ type_support.Serialize(message, &bytes);
 
 ### 9.3 元素 kind：读表（`FieldDescriptor::element_kind`）
 
-`docs/08-type-model.md` §7.1 追加的 `FieldDescriptor::element_kind` 已由 `astra_idl_gen` 填出，
+`docs/08-type-model.md` §7.1 追加的 `FieldDescriptor::element_kind` 已由 `idl_msgs_gen` 填出，
 码器**以表为准**决定"一个元素是什么"，不再用 C++ 类型推导线格式：
 
 - 表负责全部线格式事实：成员顺序、成员 `kind`、`is_optional`、`bound`、复合元素的 `element`，
@@ -749,7 +749,7 @@ type_support.Serialize(message, &bytes);
 ### 9.4 与 Cyclone 的字节一致性证据
 
 方法（`test/test_idl_type_support_cyclone.cc`，CTest `astra_typesupport.idl_type_support_cyclone`）：
-同一个 `.idl` 在构建期走两条生成路径——`astra_idl_gen` 出 C++ 结构体 + schema 表，`idlc -l c` 出
+同一个 `.idl` 在构建期走两条生成路径——`idl_msgs_gen` 出 C++ 结构体 + schema 表，`idlc -l c` 出
 C 结构体 + `dds_topic_descriptor_t`；测试进程里对同一组值分别调用我们的 `Serialize()` 与 Cyclone 的
 `dds_stream_write_sample(..., DDSI_RTPS_CDR_ENC_VERSION_1)`，逐字节比较；相等后再用我们的
 `Deserialize()` 读 Cyclone 的字节，并要求"读回的值再序列化"仍得到同一串字节。

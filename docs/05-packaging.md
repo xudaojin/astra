@@ -45,7 +45,7 @@ cmake --build build -j
 
 | 包 | 内容 |
 |---|---|
-| `astra-<模块>` | 该模块的 `.so` / 头文件（含 `detail/`，模板需要）/ 可执行文件（如 `astra-idl` 装 `bin/astra_gen`） |
+| `astra-<模块>` | 该模块的 `.so` / 头文件（含 `detail/`，模板需要）/ 可执行文件（如 `astra-idl` 装 `bin/idl_msgs_gen`） |
 | `astra`（元包） | `share/astra/cmake/` 下的 CMake 配置（`astraConfig.cmake`、`astraTargets.cmake` 等）+ 安装根目录的 `setup.sh` / `setup.bash` / `setup.zsh`（`source <prefix>/setup.bash` 用法见 docs/06 第 5 节）+ `Depends:` 全部模块 |
 
 `examples` 不安装任何东西，因此不产生包。

@@ -13,7 +13,7 @@
 //   * ten structs are written with the standard IDL identifier escape, because OMG IDL
 //     identifiers are case insensitive: a struct named String would be the built-in
 //     `string`. The escape is a leading underscore (_String, _Char, _Int8 ... _UInt64);
-//     both idlc and astra_idl_gen strip it, so the emitted C++ type and the DDS type
+//     both idlc and idl_msgs_gen strip it, so the emitted C++ type and the DDS type
 //     name stay exactly the ROS 2 ones (astra_std_msgs::msg::String, ...).
 //     docs/design/astra_std_msgs.md section 2.1 has the table.
 //   * every struct carries `@appendable`, the IDL-first default of this tree
@@ -37,7 +37,7 @@
 // identifier escape (a leading underscore): _String, _Char, _Int8 ... _UInt64.
 // OMG IDL identifiers are case-insensitive, so a struct named String would collide with
 // the builtin string; the escape keeps the *emitted* name exactly the ROS 2 one
-// (astra_std_msgs::msg::String) and both idlc and astra_idl_gen strip the underscore.
+// (astra_std_msgs::msg::String) and both idlc and idl_msgs_gen strip the underscore.
 // docs/design/astra_std_msgs.md has the mapping table.
 module astra_std_msgs {
 module msg {
