@@ -69,8 +69,9 @@ set(ASTRA_MODULES
     astra_parameters
     astra_components
     astra_tools
-    astra_builtin_interfaces
-    astra_std_msgs
+    # The ROS 2 common_interfaces catalogue: one module directory, five message packages
+    # (builtin_interfaces, std_msgs, geometry_msgs, sensor_msgs, nav_msgs).
+    astra_common_interfaces
     examples
 )
 

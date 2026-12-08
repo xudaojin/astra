@@ -1,0 +1,81 @@
+// Copyright 2026 The Waytous Authors. All Rights Reserved.
+// Licensed under the Apache License, Version 2.0 (see the C/C++ headers in this
+// repository for the full text).
+//
+
+// astra_common_interfaces/sensor_msgs/msg/BatteryState.idl
+//
+// ROS 2 Jazzy sensor_msgs/msg/BatteryState,
+// field for field the machine generated .idl of that message. The C++ types, the schema
+// tables, the DDS descriptors and the type registry of every package are generated from
+// these files by astra_generate_idl_types() (docs/design/astra_common_interfaces.md).
+//
+// What differs from the ROS 2 generated .idl, and only this:
+//
+//   * every struct carries @appendable, the IDL-first default of this tree
+//     (docs/07-idl-first-roadmap.md section 5); ROS 2 writes no extensibility annotation;
+//   * the file carries an #include guard: a message can be reached along two paths (a
+//     package internal one and a cross package one, e.g. Time through Header.idl and
+//     through MapMetaData.idl) and would otherwise be declared twice.
+
+#ifndef ASTRA_COMMON_INTERFACES_SENSOR_MSGS_MSG_BATTERYSTATE_IDL
+#define ASTRA_COMMON_INTERFACES_SENSOR_MSGS_MSG_BATTERYSTATE_IDL
+
+#include "std_msgs/msg/Header.idl"
+
+module sensor_msgs {
+module msg {
+
+// The constants of ROS 2 BatteryState_Constants, an IDL module of that name there as well.
+// The .idl keeps them verbatim; neither projection emits C++ constants yet (design
+// section 7).
+module BatteryState_Constants {
+  const uint8 POWER_SUPPLY_STATUS_UNKNOWN = 0;
+  const uint8 POWER_SUPPLY_STATUS_CHARGING = 1;
+  const uint8 POWER_SUPPLY_STATUS_DISCHARGING = 2;
+  const uint8 POWER_SUPPLY_STATUS_NOT_CHARGING = 3;
+  const uint8 POWER_SUPPLY_STATUS_FULL = 4;
+  const uint8 POWER_SUPPLY_HEALTH_UNKNOWN = 0;
+  const uint8 POWER_SUPPLY_HEALTH_GOOD = 1;
+  const uint8 POWER_SUPPLY_HEALTH_OVERHEAT = 2;
+  const uint8 POWER_SUPPLY_HEALTH_DEAD = 3;
+  const uint8 POWER_SUPPLY_HEALTH_OVERVOLTAGE = 4;
+  const uint8 POWER_SUPPLY_HEALTH_UNSPEC_FAILURE = 5;
+  const uint8 POWER_SUPPLY_HEALTH_COLD = 6;
+  const uint8 POWER_SUPPLY_HEALTH_WATCHDOG_TIMER_EXPIRE = 7;
+  const uint8 POWER_SUPPLY_HEALTH_SAFETY_TIMER_EXPIRE = 8;
+  const uint8 POWER_SUPPLY_TECHNOLOGY_UNKNOWN = 0;
+  const uint8 POWER_SUPPLY_TECHNOLOGY_NIMH = 1;
+  const uint8 POWER_SUPPLY_TECHNOLOGY_LION = 2;
+  const uint8 POWER_SUPPLY_TECHNOLOGY_LIPO = 3;
+  const uint8 POWER_SUPPLY_TECHNOLOGY_LIFE = 4;
+  const uint8 POWER_SUPPLY_TECHNOLOGY_NICD = 5;
+  const uint8 POWER_SUPPLY_TECHNOLOGY_LIMN = 6;
+  const uint8 POWER_SUPPLY_TECHNOLOGY_TERNARY = 7;
+  const uint8 POWER_SUPPLY_TECHNOLOGY_VRLA = 8;
+};
+
+@appendable
+struct BatteryState {
+  std_msgs::msg::Header header;
+  float voltage;
+  float temperature;
+  float current;
+  float charge;
+  float capacity;
+  float design_capacity;
+  float percentage;
+  uint8 power_supply_status;
+  uint8 power_supply_health;
+  uint8 power_supply_technology;
+  boolean present;
+  sequence<float> cell_voltage;
+  sequence<float> cell_temperature;
+  string location;
+  string serial_number;
+};
+
+};
+};
+
+#endif // ASTRA_COMMON_INTERFACES_SENSOR_MSGS_MSG_BATTERYSTATE_IDL

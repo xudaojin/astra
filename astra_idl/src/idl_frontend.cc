@@ -455,7 +455,15 @@ namespace astra
                 SourceLocation locate_declaration(const TranslationUnit& unit, const std::string& keyword,
                                                   const std::string& full_name)
                 {
-                    const std::size_t offset = find_declaration(unit.text, keyword, simple_name_of(full_name));
+                    const std::string name = simple_name_of(full_name);
+                    std::size_t offset = find_declaration(unit.text, keyword, name);
+                    if (offset == std::string::npos)
+                    {
+                        // A name that collides with an IDL built-in type is declared with the
+                        // identifier escape (docs/design/astra_common_interfaces.md section 2):
+                        // the struct is `_String` while its type name is `String`.
+                        offset = find_declaration(unit.text, keyword, "_" + name);
+                    }
                     if (offset == std::string::npos)
                     {
                         return SourceLocation{unit.path, 0};

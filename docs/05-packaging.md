@@ -50,13 +50,38 @@ cmake --build build -j
 
 `examples` 不安装任何东西，因此不产生包。
 
+**一个目录可以出多个包**：`astra_common_interfaces` 一个目录里是 ROS 2 `common_interfaces` 的
+五个消息包，各自有自己的 install COMPONENT，于是各自成一个 `.deb`（包名由 COMPONENT 推出：
+
+| COMPONENT | .deb | 内容 |
+|---|---|---|
+| `astra_builtin_interfaces` | astra-builtin-interfaces | 2 个类型 + `share/astra/types/builtin_interfaces/` |
+| `astra_std_msgs` | astra-std-msgs | 30 个类型 + `share/astra/types/std_msgs/` |
+| `astra_geometry_msgs` | astra-geometry-msgs | 33 个类型 + `share/astra/types/geometry_msgs/` |
+| `astra_sensor_msgs` | astra-sensor-msgs | 27 个类型 + `share/astra/types/sensor_msgs/` |
+| `astra_nav_msgs` | astra-nav-msgs | 8 个类型 + `share/astra/types/nav_msgs/` |
+
+目录与 COMPONENT 的对应写在 `packaging/build_debs.py` 的 `MODULE_COMPONENTS` 里；
+别的模块不登记，就是一个目录一个 COMPONENT（`astra_add_module` 建的那个）。
+设计见 `docs/design/astra_common_interfaces.md` §6。
+
 ## 4. 依赖是怎么算出来的
 
 | 来源 | 说明 |
 |---|---|
 | 互包依赖 | 扫描包内 ELF 的 `DT_NEEDED`：指向 `libastra_*.so` 的，映射成对应 `astra-<模块>` 包（如 `astra-rcl` depends `astra-rmw`） |
 | 系统运行库 | 其余 `DT_NEEDED` 用 `ldconfig -p` 解析到真实文件，再用 `dpkg -S` 反查所属包（`libc6`、`libstdc++6`、`cyclonedds` 等） |
-| 头文件级依赖 | 头文件依赖在 ELF 里没有痕迹，用脚本里的 `BUILD_DEPENDS` 表显式声明。该表当前为空：protobuf 退场后（docs/03 D22）没有任何 astra 包再需要外部 `-dev` 包 |
+| 头文件级依赖 | 头文件依赖在 ELF 里没有痕迹，用脚本里的 `RUNTIME_DEPENDS` 表显式声明。当前内容：`astra-tools` → `astra-rclpy`（纯 Python 模块没有 `DT_NEEDED`），以及五个消息包的类型层面依赖（见下） |
+| 外部 `-dev` 包 | 脚本里的 `BUILD_DEPENDS` 表，当前为空：protobuf 退场后（docs/03 D22）没有任何 astra 包再需要外部 `-dev` 包 |
+
+消息包的 `Depends` 必须**手写**，因为类型依赖落在头文件上而不是 ELF 上：`std_msgs_msg_Header.hpp`
+include 了 `builtin_interfaces_msg_Time.hpp`，但 `libastra_common_interfaces__std_msgs.so` 里没有
+一个 `DT_NEEDED` 指向 builtin 的库。`RUNTIME_DEPENDS` 如实表达这条链：
+
+    astra-std-msgs      → astra-builtin-interfaces
+    astra-geometry-msgs → astra-std-msgs, astra-builtin-interfaces
+    astra-sensor-msgs   → astra-std-msgs, astra-geometry-msgs, astra-builtin-interfaces
+    astra-nav-msgs      → astra-std-msgs, astra-geometry-msgs, astra-builtin-interfaces
 
 ## 4.1 上传到 apt 仓库（--upload）
 

@@ -188,17 +188,21 @@ eval "$(register-python-argcomplete astra)"
 （契约见 `docs/09-type-registry.md` §2）：
 
     <prefix>/share/astra/types/
-    ├── astra_builtin_interfaces/          # astra-builtin-interfaces.deb 的两个类型
+    ├── builtin_interfaces/                # astra-builtin-interfaces.deb 的 2 个类型
     │   ├── index.json
-    │   └── builtin_interfaces/astra_builtin_interfaces_msg_{Duration,Time}.json
-    ├── astra_std_msgs/                    # astra-std-msgs.deb 的 30 个类型（+ Header 用到的 2 个 builtin）
+    │   ├── Duration/builtin_interfaces_msg_Duration.json
+    │   └── Time/builtin_interfaces_msg_Time.json
+    ├── std_msgs/                          # astra-std-msgs.deb 的 30 个类型
     │   ├── index.json
-    │   └── std_msgs/astra_std_msgs_msg_*.json
+    │   └── <消息名>/std_msgs_msg_*.json    # 一个消息一个目录
+    ├── geometry_msgs/                     # astra-geometry-msgs.deb 的 33 个类型
+    ├── sensor_msgs/                       # astra-sensor-msgs.deb 的 27 个类型
+    ├── nav_msgs/                          # astra-nav-msgs.deb 的 8 个类型
     └── astra_examples/                    # examples 的演示类型
 
 工具（`astra topic echo`、`astra_rclpy`）扫描 `types/*/index.json` 并**合并** `types` 映射，
-所以装几个包就有几个包的 schema，互不覆盖。**公共消息包也按包安装注册表**：`astra_builtin_interfaces`、
-`astra_std_msgs`（以及将来的 `geometry_msgs`、`sensor_msgs` 一类）与 examples 用的是同一条规则、
-同一个生成器调用，只是 `PACKAGE`（以及把自己写进去的 `REGISTRY_COMPONENT`）不同
-（`docs/design/astra_std_msgs.md` §5）。
+所以装几个包就有几个包的 schema，互不覆盖。**公共消息包也按包安装注册表**：上面五个包与 examples
+用的是同一条规则、同一个生成器调用，只是 `PACKAGE`（以及把自己写进去的 `REGISTRY_COMPONENT`）
+不同（`docs/design/astra_common_interfaces.md` §6）。目录名就是 IDL 的包名，所以
+`nav_msgs/index.json` 里的类型全名是 `nav_msgs::msg::*`。
 

@@ -1,0 +1,54 @@
+// Copyright 2026 The Waytous Authors. All Rights Reserved.
+// Licensed under the Apache License, Version 2.0 (see the C/C++ headers in this
+// repository for the full text).
+//
+
+// astra_common_interfaces/sensor_msgs/msg/Range.idl
+//
+// ROS 2 Jazzy sensor_msgs/msg/Range,
+// field for field the machine generated .idl of that message. The C++ types, the schema
+// tables, the DDS descriptors and the type registry of every package are generated from
+// these files by astra_generate_idl_types() (docs/design/astra_common_interfaces.md).
+//
+// What differs from the ROS 2 generated .idl, and only this:
+//
+//   * every struct carries @appendable, the IDL-first default of this tree
+//     (docs/07-idl-first-roadmap.md section 5); ROS 2 writes no extensibility annotation;
+//   * the file carries an #include guard: a message can be reached along two paths (a
+//     package internal one and a cross package one, e.g. Time through Header.idl and
+//     through MapMetaData.idl) and would otherwise be declared twice.
+//   * the member range is named range_ for the reason in section 2.3 of the design.
+
+#ifndef ASTRA_COMMON_INTERFACES_SENSOR_MSGS_MSG_RANGE_IDL
+#define ASTRA_COMMON_INTERFACES_SENSOR_MSGS_MSG_RANGE_IDL
+
+#include "std_msgs/msg/Header.idl"
+
+module sensor_msgs {
+module msg {
+
+// The constants of ROS 2 Range_Constants, an IDL module of that name there as well.
+// The .idl keeps them verbatim; neither projection emits C++ constants yet (design
+// section 7).
+module Range_Constants {
+  const uint8 ULTRASOUND = 0;
+  const uint8 INFRARED = 1;
+};
+
+@appendable
+struct Range {
+  std_msgs::msg::Header header;
+  uint8 radiation_type;
+  float field_of_view;
+  float min_range;
+  float max_range;
+  // ROS 2 names this member range; the trailing underscore is the only
+  // deviation of this file (docs/design/astra_common_interfaces.md section 2.3).
+  float range_;
+  float variance;
+};
+
+};
+};
+
+#endif // ASTRA_COMMON_INTERFACES_SENSOR_MSGS_MSG_RANGE_IDL

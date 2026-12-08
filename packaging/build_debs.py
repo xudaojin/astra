@@ -67,10 +67,23 @@ MODULE_DIRS = [
     "astra_parameters",
     "astra_components",
     "astra_tools",
-    "astra_builtin_interfaces",
-    "astra_std_msgs",
+    "astra_common_interfaces",
     "examples",
 ]
+
+# One module directory may stage more than one install COMPONENT: astra_common_interfaces
+# holds the five message packages of the ROS 2 common_interfaces catalogue, and each one is
+# its own .deb (docs/design/astra_common_interfaces.md section 6). A module that is not
+# listed here stages exactly one component, the one astra_add_module() created.
+MODULE_COMPONENTS = {
+    "astra_common_interfaces": [
+        "astra_builtin_interfaces",
+        "astra_std_msgs",
+        "astra_geometry_msgs",
+        "astra_sensor_msgs",
+        "astra_nav_msgs",
+    ],
+}
 
 MAINTAINER = "xudaojin <xudaojin@waytous.com>"
 
@@ -83,12 +96,16 @@ MAINTAINER = "xudaojin <xudaojin@waytous.com>"
 # astra package cannot be derived from the ELF files. Package names use dashes.
 RUNTIME_DEPENDS = {
     "astra_tools": ["astra-rclpy"],
-    # A message package whose generated headers include another message package's generated
-    # headers: the std_msgs library compiles its own copy of the imported builtin types, so
-    # libastra_std_msgs.so carries no DT_NEEDED on libastra_builtin_interfaces.so, yet a
-    # consumer that compiles astra_std_msgs_msg_Header.hpp needs
-    # astra_builtin_interfaces_msg_Time.hpp to be installed.
+    # The message packages of astra_common_interfaces (docs/design/astra_common_interfaces.md
+    # section 6). A package whose generated headers include another package's generated
+    # headers cannot express that in the ELF: the header is compiled against, not linked
+    # against, so a consumer of std_msgs_msg_Header.hpp needs builtin_interfaces_msg_Time.hpp
+    # to be installed even where DT_NEEDED says nothing. The dependency chain of the
+    # catalogue is builtin_interfaces <- std_msgs <- geometry_msgs <- sensor_msgs/nav_msgs.
     "astra_std_msgs": ["astra-builtin-interfaces"],
+    "astra_geometry_msgs": ["astra-std-msgs", "astra-builtin-interfaces"],
+    "astra_sensor_msgs": ["astra-std-msgs", "astra-geometry-msgs", "astra-builtin-interfaces"],
+    "astra_nav_msgs": ["astra-std-msgs", "astra-geometry-msgs", "astra-builtin-interfaces"],
 }
 # No package needs an external -dev package any more: the protobuf entries
 # (libprotobuf-dev, protobuf-compiler) went away with the protobuf path itself
@@ -114,7 +131,10 @@ DESCRIPTIONS = {
     "astra_components": "Component system: registry, dynamic loading, lifecycle, container",
     "astra_tools": "Command line and diagnostics tools",
     "astra_builtin_interfaces": "Message package: builtin_interfaces/msg Duration and Time (ROS 2 counterpart)",
-    "astra_std_msgs": "Message package: the 30 std_msgs/msg messages (ROS 2 counterpart, ten renamed)",
+    "astra_std_msgs": "Message package: the 30 std_msgs/msg messages (ROS 2 counterpart, ten escaped)",
+    "astra_geometry_msgs": "Message package: the 33 geometry_msgs/msg messages (ROS 2 counterpart)",
+    "astra_sensor_msgs": "Message package: the 27 sensor_msgs/msg messages (ROS 2 counterpart)",
+    "astra_nav_msgs": "Message package: the 8 nav_msgs/msg messages (ROS 2 counterpart)",
     "examples": "Astra example nodes (publisher/subscriber, README snippet, external consumer)",
 }
 
@@ -317,42 +337,45 @@ def main():
         for module in MODULE_DIRS:
             if not (source_dir / module / "CMakeLists.txt").exists():
                 continue
-            prefix = staging_root / "__stage__" / module
-            prefix.mkdir(parents=True, exist_ok=True)
-            try:
-                files = stage_component(build_dir, module, prefix)
-            except RuntimeError as error:
-                print(f"skip {module}: {error}", file=sys.stderr)
-                continue
-            if not files:
-                continue
-            staged[module] = files
+            for component in MODULE_COMPONENTS.get(module, [module]):
+                prefix = staging_root / "__stage__" / component
+                prefix.mkdir(parents=True, exist_ok=True)
+                try:
+                    files = stage_component(build_dir, component, prefix)
+                except RuntimeError as error:
+                    print(f"skip {component}: {error}", file=sys.stderr)
+                    continue
+                if not files:
+                    continue
+                staged[component] = files
 
-        # Map every libastra_*.so to the module package that ships it.
+        # Map every libastra_*.so to the package that ships it. The staging key is the
+        # install COMPONENT, and the package name follows from it, so a library that
+        # belongs to a message package maps to that package and not to the module.
         library_to_package = {}
-        for module, files in staged.items():
+        for component, files in staged.items():
             for path in files:
                 if ".so" in path.name:
-                    library_to_package[path.name] = module_to_package(module)
-        own_packages = {module_to_package(module) for module in staged}
+                    library_to_package[path.name] = module_to_package(component)
+        own_packages = {module_to_package(component) for component in staged}
 
         built = []
         module_packages = []
-        for module, files in staged.items():
-            package = module_to_package(module)
+        for component, files in staged.items():
+            package = module_to_package(component)
             module_packages.append(package)
             depends = astra_dependencies(files, set(), library_to_package, package)
             depends += system_dependencies(files, set(library_to_package), own_packages | {package})
-            depends += BUILD_DEPENDS.get(module, [])
-            depends += RUNTIME_DEPENDS.get(module, [])
-            description = DESCRIPTIONS.get(module, f"Astra module {module}")
+            depends += BUILD_DEPENDS.get(component, [])
+            depends += RUNTIME_DEPENDS.get(component, [])
+            description = DESCRIPTIONS.get(component, f"Astra module {component}")
             built.append(
                 build_package(
                     package,
                     control_version,
-                    [description, "", f"Astra module package ({module})."],
+                    [description, "", f"Astra module package ({component})."],
                     files,
-                    staging_root / "__stage__" / module,
+                    staging_root / "__stage__" / component,
                     staging_root,
                     output_dir,
                     package + suffix,

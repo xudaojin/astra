@@ -1,0 +1,46 @@
+// Copyright 2026 The Waytous Authors. All Rights Reserved.
+// Licensed under the Apache License, Version 2.0 (see the C/C++ headers in this
+// repository for the full text).
+//
+
+// astra_common_interfaces/sensor_msgs/msg/JoyFeedback.idl
+//
+// ROS 2 Jazzy sensor_msgs/msg/JoyFeedback,
+// field for field the machine generated .idl of that message. The C++ types, the schema
+// tables, the DDS descriptors and the type registry of every package are generated from
+// these files by astra_generate_idl_types() (docs/design/astra_common_interfaces.md).
+//
+// What differs from the ROS 2 generated .idl, and only this:
+//
+//   * every struct carries @appendable, the IDL-first default of this tree
+//     (docs/07-idl-first-roadmap.md section 5); ROS 2 writes no extensibility annotation;
+//   * the file carries an #include guard: a message can be reached along two paths (a
+//     package internal one and a cross package one, e.g. Time through Header.idl and
+//     through MapMetaData.idl) and would otherwise be declared twice.
+
+#ifndef ASTRA_COMMON_INTERFACES_SENSOR_MSGS_MSG_JOYFEEDBACK_IDL
+#define ASTRA_COMMON_INTERFACES_SENSOR_MSGS_MSG_JOYFEEDBACK_IDL
+
+module sensor_msgs {
+module msg {
+
+// The constants of ROS 2 JoyFeedback_Constants, an IDL module of that name there as well.
+// The .idl keeps them verbatim; neither projection emits C++ constants yet (design
+// section 7).
+module JoyFeedback_Constants {
+  const uint8 TYPE_LED = 0;
+  const uint8 TYPE_RUMBLE = 1;
+  const uint8 TYPE_BUZZER = 2;
+};
+
+@appendable
+struct JoyFeedback {
+  uint8 type;
+  uint8 id;
+  float intensity;
+};
+
+};
+};
+
+#endif // ASTRA_COMMON_INTERFACES_SENSOR_MSGS_MSG_JOYFEEDBACK_IDL

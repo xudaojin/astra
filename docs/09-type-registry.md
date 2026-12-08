@@ -83,7 +83,8 @@ IDL 类型没有 protobuf 那样的描述符哈希，但 rcl 的订阅端仍按 
    **声明在该包输入 `.idl` 里的**类型（生成器按 `declared_in` 是否落在本次输入集合判断）。只被
    `#include` 拉进来的类型不写进本包，它的条目归声明它的那个包——所以同一类型只会有一个包描述，
    合并时不会出现"重复条目、保留第一个并告警"。消费方必须扫描 `types/*/index.json` 并合并，
-   缺一个包就缺该包声明的类型（`Header` 的嵌套 `stamp` 需要 `astra_builtin_interfaces` 的注册表）。
+   缺一个包就缺该包声明的类型（`Header` 的嵌套 `stamp` 需要 `builtin_interfaces` 的注册表；
+   `docs/design/astra_common_interfaces.md` §6 是这条路在五个消息包上的实测）。
    被裁的只有注册表：C++ 头、schema 表与 `TypeDescriptor` 仍按归属输入生成，跨包成员照常编译与编解码。
 
 ## 5. 工具行为（对照 ros2）

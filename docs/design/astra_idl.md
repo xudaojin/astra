@@ -1138,8 +1138,8 @@ JSON 里没有 schema 表里没有的东西，也没有反过来。
 
 **一个消息包一个目录**：每次调用都只写自己那一个 `index.json`，安装期不再有多条规则抢同一个目标
 路径的问题（`PACKAGE` 由 `INSTALL_REGISTRY` 强制要求）。`REGISTRY_COMPONENT` 决定它随哪个 `.deb`
-走——消息包写自己的名字（`astra_std_msgs` 的注册表在 `astra-std-msgs.deb` 里），不写时默认
-`astra_idl`，给 `examples` 这类不是模块的消息包。
+走——消息包写自己的名字（`PACKAGE nav_msgs` + `REGISTRY_COMPONENT astra_nav_msgs` 的注册表在
+`astra-nav-msgs.deb` 里），不写时默认 `astra_idl`，给 `examples` 这类不是模块的消息包。
 
 读侧同样只需要前缀路径，不需要 CMake 变量：扫描 `<prefix>/share/astra/types/*/index.json`，按各包
 索引里的相对路径取类型文件，并**合并**成一张表。这也是"注册表按声明包切分"的另一半：一个包的

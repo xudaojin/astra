@@ -24,8 +24,8 @@ C++ 用户层已向 ROS 2 惯用法对齐（见 `docs/03-decisions.md` D17）：
 cd /home/waytous/workspace/astra
 # 两个 DDS 栈随树构建（vendored），无需任何第三方前缀参数
 ./build.sh -j 16          # 只配置 + 构建（默认不跑测试）
-./build.sh -t            # 加上全量 ctest（127 项）
-./build.sh -p            # 再加打包：20 个 .deb 落到 build/distribution/
+./build.sh -t            # 加上全量 ctest（135 项）
+./build.sh -p            # 再加打包：23 个 .deb 落到 build/distribution/
 ./build.sh -t -p         # 测试通过后再出包
 ./build.sh -p --upload   # 出包并上传 apt 仓库（见 docs/05-packaging.md §4.1）
 

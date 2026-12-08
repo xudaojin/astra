@@ -1,0 +1,57 @@
+// Copyright 2026 The Waytous Authors. All Rights Reserved.
+// Licensed under the Apache License, Version 2.0 (see the C/C++ headers in this
+// repository for the full text).
+//
+
+// astra_common_interfaces/sensor_msgs/msg/NavSatFix.idl
+//
+// ROS 2 Jazzy sensor_msgs/msg/NavSatFix,
+// field for field the machine generated .idl of that message. The C++ types, the schema
+// tables, the DDS descriptors and the type registry of every package are generated from
+// these files by astra_generate_idl_types() (docs/design/astra_common_interfaces.md).
+//
+// What differs from the ROS 2 generated .idl, and only this:
+//
+//   * every struct carries @appendable, the IDL-first default of this tree
+//     (docs/07-idl-first-roadmap.md section 5); ROS 2 writes no extensibility annotation;
+//   * the file carries an #include guard: a message can be reached along two paths (a
+//     package internal one and a cross package one, e.g. Time through Header.idl and
+//     through MapMetaData.idl) and would otherwise be declared twice.
+//   * ROS 2 names a fixed size array member through a typedef (double__36); this tree's
+//     frontend resolves a fixed array only where the declarator carries it, so the member
+//     is written <type> <name>[N]; -- same name, same order, same type.
+
+#ifndef ASTRA_COMMON_INTERFACES_SENSOR_MSGS_MSG_NAVSATFIX_IDL
+#define ASTRA_COMMON_INTERFACES_SENSOR_MSGS_MSG_NAVSATFIX_IDL
+
+#include "sensor_msgs/msg/NavSatStatus.idl"
+#include "std_msgs/msg/Header.idl"
+
+module sensor_msgs {
+module msg {
+
+// The constants of ROS 2 NavSatFix_Constants, an IDL module of that name there as well.
+// The .idl keeps them verbatim; neither projection emits C++ constants yet (design
+// section 7).
+module NavSatFix_Constants {
+  const uint8 COVARIANCE_TYPE_UNKNOWN = 0;
+  const uint8 COVARIANCE_TYPE_APPROXIMATED = 1;
+  const uint8 COVARIANCE_TYPE_DIAGONAL_KNOWN = 2;
+  const uint8 COVARIANCE_TYPE_KNOWN = 3;
+};
+
+@appendable
+struct NavSatFix {
+  std_msgs::msg::Header header;
+  sensor_msgs::msg::NavSatStatus status;
+  double latitude;
+  double longitude;
+  double altitude;
+  double position_covariance[9];
+  uint8 position_covariance_type;
+};
+
+};
+};
+
+#endif // ASTRA_COMMON_INTERFACES_SENSOR_MSGS_MSG_NAVSATFIX_IDL
