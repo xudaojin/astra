@@ -46,8 +46,8 @@ import unittest
 
 from daemon_support import stop_daemons, stop_stray_fixtures
 from test_cli_integration import (SCHEMA_HASH, TESTS_DIRECTORY, TYPE_NAME, RegistryPrefix,
-                                  _hz_json_objects, _hz_rate, _hz_rows, _hz_samples,
-                                  _required, _run, _start, _stop, registry_roots)
+                                  _hz_blocks, _hz_json_objects, _required, _run, _start,
+                                  _stop, registry_roots)
 
 #: This file's domain (the domain table at the end of docs/design/astra_tools.md).
 INTERRUPTION_DOMAIN = 141
@@ -201,27 +201,28 @@ class HzInterruptionCase(unittest.TestCase):
                            "reset %s Hz against %s Hz without it"
                            % (reset[0]["rate_hz"], spoiled[0]["rate_hz"]))
 
-    def testTheResumedRowNamesTheGap(self):
-        """The table says "stream resumed after N s" on the row that reports the resume."""
+    def testTheResumedBlockNamesTheGap(self):
+        """The block says "stream resumed after N s" under the numbers it reports."""
         topic = "/astra_tools/interrupted-text"
         stdout = self._scenario(topic, ["--count", str(ROWS), "--interval-ms", str(ROW_MS),
                                         "--window", "50"])
-        rows = _hz_rows(stdout)
-        self.assertEqual(len(rows), ROWS, stdout)
-        resumed = [row for row in rows if "stream resumed after" in row]
+        blocks = _hz_blocks(stdout)
+        self.assertEqual(len(blocks), ROWS, stdout)
+        resumed = [block for block in blocks
+                   if any("stream resumed after" in note for note in block["notes"])]
         self.assertEqual(len(resumed), 1, stdout)
-        self.assertRegex(resumed[0], r"stream resumed after \d+\.\d s$")
-        # The quiet rows are the reason this reset exists at all: a monitor that printed
-        # nothing while the stream was silent would not need one, this one prints a row
+        self.assertRegex(resumed[0]["notes"][0], r"stream resumed after \d+\.\d s$")
+        # The quiet blocks are the reason this reset exists at all: a monitor that printed
+        # nothing while the stream was silent would not need one, this one prints a block
         # every interval and would show the gap as a rate for as long as it stays.
-        self.assertGreaterEqual(len([row for row in rows if "no new message" in row]),
+        self.assertGreaterEqual(len([block for block in blocks if block["rate"] is None]),
                                 2, stdout)
         # A window that holds a single interval is a measurement, not a zero.
-        warming = [row for row in rows if "warming up" in row]
+        warming = [block for block in blocks if "warming up" in block["notes"]]
         self.assertEqual(len(warming), 1, stdout)
-        self.assertGreaterEqual(_hz_rate(warming[0]), GOOD_LOW_HZ, stdout)
-        self.assertLessEqual(_hz_rate(warming[0]), GOOD_HIGH_HZ, stdout)
-        self.assertGreater(_hz_samples(warming[0]), 0, stdout)
+        self.assertGreaterEqual(warming[0]["rate"], GOOD_LOW_HZ, stdout)
+        self.assertLessEqual(warming[0]["rate"], GOOD_HIGH_HZ, stdout)
+        self.assertGreater(warming[0]["window"], 0, stdout)
 
     def testAnExplicitThresholdOverridesTheAdaptiveOne(self):
         """--gap-reset-ms decides alone: 2 s of silence is an outage at 1500, not at 3000."""

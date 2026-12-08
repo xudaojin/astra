@@ -27,13 +27,14 @@ Five subcommands, in the shape ros2 offers them:
 * type   the type name of each named topic, one per line;
 * echo   the samples of one topic, decoded to YAML by default and as raw bytes
          with --raw (never silently: a type that is not installed is an error);
-* hz     the publishing rate of each named topic: one row per topic every
-         --interval-ms, over the newest --window arrival intervals, until --count
-         rows are printed or the operator interrupts it (the shape of ros2 topic
-         hz, whose window counts messages as well). An arrival interval longer than
-         the interrupt threshold (three periods, and never less than three seconds) is
-         not a publishing period but an outage: it is dropped and the window starts a
-         new epoch (section 2.1.1).
+* hz     the publishing rate of each named topic, in one of the two shapes rostopic
+         hz prints: a single topic gets "subscribed to [...]" and the two lines of one
+         measurement, several topics get a table whose header is repeated over every
+         block. A block goes out every --interval-ms over the newest --window arrival
+         intervals, until --count blocks are printed or the operator interrupts it. An
+         arrival interval longer than the interrupt threshold (three periods, and never
+         less than three seconds) is not a publishing period but an outage: it is
+         dropped and the window starts a new epoch (section 2.1.1).
 
 Everything above the codec is astra_rclpy: the context, the node, the graph queries,
 the type registry and the decoder all come from that package, and the commands below
@@ -47,6 +48,7 @@ answer included), 1 runtime failure, 2 usage error.
 import argparse
 import collections
 import json
+import math
 import signal
 import sys
 import time
@@ -234,8 +236,8 @@ def populate(parser):
                               help="do not print the arrival time")
 
     hz = commands.add_parser("hz", add_help=False,
-                             help="publishing rate of each topic, one row every interval "
-                                  "until interrupted")
+                             help="publishing rate of each topic, one block every "
+                                  "interval until interrupted")
     hz_options = _global_options(
         hz, defaults=False,
         timeout_help="give up with exit code 1 when a topic carried no sample within "
@@ -255,10 +257,12 @@ def populate(parser):
              % (_GAP_RESET_FACTOR, _DEFAULT_GAP_RESET_MS))
     hz_options.add_argument(
         "--interval-ms", type=_interval, default=_DEFAULT_INTERVAL_MS, metavar="MS",
-        help="how often a row is printed, in ms (default %d)"
+        help="how often a block is printed, in ms (default %d)"
              % _DEFAULT_INTERVAL_MS)
     hz_options.add_argument("--count", type=_positive_count, default=0,
-                            help="stop after N rows (default: until interrupted)")
+                            help="stop after N blocks -- one row per topic of a table, "
+                                 "two lines of a single topic (default: until "
+                                 "interrupted)")
     completers.topic_names(hz.add_argument("topics", nargs="+", metavar="topic"))
 
     _global_options(parser)
@@ -681,11 +685,33 @@ _DEFAULT_WINDOW = 10000
 #: The window and the print cadence are two clocks by design (section 2.1.1).
 _DEFAULT_INTERVAL_MS = 1000
 
-#: The columns of the hz table (section 4.1). The header is printed once for the whole
-#: run; the rows follow row after row. SAMPLES is the number of arrival intervals the
-#: window holds -- one fewer than the messages behind them, which is what --window caps.
-_HZ_HEADERS = ("TOPIC", "RATE (Hz)", "MIN (Hz)", "MAX (Hz)", "SAMPLES")
-_HZ_RIGHT_ALIGN = (False, True, True, True, True)
+#: The two shapes of the human readable form (section 4.1), the two rostopic hz has: one
+#: topic gets the subscription banner and the two lines of one measurement, several
+#: topics get a table whose header and rule are repeated over every block. Both report
+#: the same numbers -- the average rate and the arrival intervals of the window: the
+#: shortest, the longest and their standard deviation -- and the digits are fixed per
+#: field, so two runs of the same rate are comparable character by character.
+_HZ_SUBSCRIBED = "subscribed to [%s]"
+_HZ_RATE_LINE = "average rate: %.3f"
+_HZ_DELTA_LINE = "\tmin: %.3fs max: %.3fs std dev: %.5fs window: %d"
+
+#: The table of several topics: the header, written for a topic column of
+#: _HZ_TABLE_TOPIC_WIDTH and shifted for a longer name by _hz_table_header, the rule
+#: under it (as wide as the header) and one row per topic; the blank line between two
+#: blocks is written with the block that starts. The columns are the header's own: the
+#: topic, the rate, then min_delta, max_delta and std_dev -- arrival intervals in
+#: seconds, not rates -- and the window count, how many intervals the window holds.
+#: A row is not stripped: the window column's padding is what keeps the note of a row
+#: out of its numbers.
+_HZ_TABLE_HEADER = ("          topic               rate   min_delta   max_delta"
+                    "    std_dev    window")
+_HZ_ROW_FORMAT = "%-*s%8.3f   %-12.4f%-12.4f%-12.7f%-6d"
+
+#: The width of the topic column _HZ_TABLE_HEADER was written for, and where its numeric
+#: cells start: a wider column is inserted there, so "topic" keeps its place and the
+#: numbers of the header stay over the columns of the rows.
+_HZ_TABLE_TOPIC_WIDTH = 26
+_HZ_TABLE_HEADER_SPLIT = 15
 
 #: A row without a single new sample is a status, not a failure (section 2.1.1): the
 #: window keeps what it holds and the row says why the numbers did not move.
@@ -930,14 +956,30 @@ def _drain(entries):
     return taken
 
 
+def _std_dev(intervals, mean):
+    """The population standard deviation (s) of @p intervals around @p mean.
+
+    Divided by the number of intervals, not by one less: the window is the whole of what
+    the row reports, not a sample drawn from a larger population. @a intervals is never
+    empty here -- the caller reads the deviation of a window it knows holds intervals.
+    """
+    return math.sqrt(sum((interval - mean) ** 2 for interval in intervals)
+                     / len(intervals))
+
+
 def _measure(entry, options):
     """One row of one topic: its numbers, and the note a human readable row carries.
 
     The window is the newest --window arrival intervals of this topic (section 2.1.1):
-    rate = 1/mean(interval), min = 1/max(interval), max = 1/min(interval), and samples
-    is how many intervals the window holds -- one fewer than the messages behind them.
-    A topic that has not delivered a second sample has no interval yet, so its rates are
-    0.0 and only the other topics of the row are meaningful.
+    rate = 1/mean(interval), min_rate = 1/max(interval), max_rate = 1/min(interval), and
+    samples is how many intervals the window holds -- one fewer than the messages behind
+    them. A topic that has not delivered a second sample has no interval yet, so its
+    rates are 0.0 and only the other topics of the row are meaningful.
+
+    The human readable forms print the intervals themselves, not their reciprocals: min
+    and max are the shortest and the longest spell between two arrivals, and std_dev is
+    their population standard deviation (all three in seconds). The rates are in the
+    record anyway, because a script asks for a rate and would otherwise divide.
 
     A row without a single new sample does not clear the measurement: the intervals stay
     in the window, the row reports the numbers they give and status no_new_message, so a
@@ -960,6 +1002,7 @@ def _measure(entry, options):
            "mean_interval_ms": 0.0,
            "min_interval_ms": 0.0,
            "max_interval_ms": 0.0,
+           "std_dev_s": 0.0,
            "status": "ok" if arrived else _HZ_NO_MESSAGE}
     if restarted is not None:
         # The row that ends an interruption says so, and it names the gap: the numbers
@@ -979,6 +1022,7 @@ def _measure(entry, options):
         row["mean_interval_ms"] = mean * 1e3
         row["min_interval_ms"] = shortest * 1e3
         row["max_interval_ms"] = longest * 1e3
+        row["std_dev_s"] = _std_dev(entry.intervals, mean)
     if restarted is not None:
         return row, _HZ_RESTARTED_TEXT % restarted
     if row["status"] == _HZ_WARMING_UP:
@@ -986,79 +1030,127 @@ def _measure(entry, options):
     return row, None
 
 
-def _row_cells(row):
-    """The cells of one row, in the order of _HZ_HEADERS."""
-    return [row["topic"],
-            toolkit.format_double(row["rate_hz"], 2),
-            toolkit.format_double(row["min_rate_hz"], 2),
-            toolkit.format_double(row["max_rate_hz"], 2),
-            str(row["samples"])]
+def _hz_topic_width(entries):
+    """The topic column's width: the longest name, and never less than the header's."""
+    return max([_HZ_TABLE_TOPIC_WIDTH] + [len(entry.name) for entry in entries])
 
 
-def _table_formatter(entries):
-    """The header line and a renderer for one row, widths fixed for the whole run.
+def _hz_table_header(topic_width):
+    """The header line of one block, its numeric cells over the columns of the rows."""
+    widened = topic_width - _HZ_TABLE_TOPIC_WIDTH
+    if widened <= 0:
+        return _HZ_TABLE_HEADER
+    return (_HZ_TABLE_HEADER[:_HZ_TABLE_HEADER_SPLIT] + " " * widened
+            + _HZ_TABLE_HEADER[_HZ_TABLE_HEADER_SPLIT:])
 
-    format_table() takes its column widths from the rows it is handed, which fits a
-    table printed in one piece; this one gains a row every window, so the widths come
-    from what does not change while the command runs -- the header and the topic names
-    -- and the line of the hundredth window lines up with the line of the first.
+
+def _hz_row_text(row, topic_width):
+    """One row of the table: the topic and its five numbers, without a newline."""
+    return _HZ_ROW_FORMAT % (topic_width, row["topic"], row["rate_hz"],
+                             row["min_interval_ms"] / 1e3,
+                             row["max_interval_ms"] / 1e3, row["std_dev_s"],
+                             row["samples"])
+
+
+def _hz_note_text(entry, row, note):
+    """What a row says after its numbers, or None when it says nothing.
+
+    A measurement may carry a note -- the gap it resumed from, or that the window is
+    warming up. A row without a new sample says why its numbers did not move instead,
+    and a topic that has no reader yet is named in its own waiting line.
     """
-    widths = [len(header) for header in _HZ_HEADERS]
-    widths[0] = max([widths[0]] + [len(entry.name) for entry in entries])
-
-    def render(cells):
-        pieces = []
-        for column, cell in enumerate(cells):
-            if column + 1 == len(cells):
-                pieces.append(cell)
-            elif _HZ_RIGHT_ALIGN[column]:
-                pieces.append(cell.rjust(widths[column]))
-            else:
-                pieces.append(cell.ljust(widths[column]))
-        return "  ".join(pieces).rstrip() + "\n"
-
-    return render(_HZ_HEADERS), render
+    if note is not None:
+        return note
+    if row["status"] != _HZ_NO_MESSAGE:
+        return None
+    if entry.reader is None:
+        return _HZ_WAITING_TEXT % entry.name
+    return _HZ_NO_MESSAGE_TEXT
 
 
-def _print_row_set(entries, options, render):
-    """One row per topic: the table line, or one NDJSON object of the same numbers."""
-    for entry in entries:
-        row, note = _measure(entry, options)
-        if options.json:
-            sys.stdout.write(json.dumps(row) + "\n")
-            continue
-        line = render(_row_cells(row))
+def _hz_single_text(entry, measured):
+    """The block of a single topic: the two lines of one measurement.
+
+    A block without a new sample is the one line `no new message` instead: its numbers
+    are the ones the previous block printed (section 2.1.1), so printing them again
+    would claim the window had moved.
+    """
+    row, note = measured
+    text = _hz_note_text(entry, row, note)
+    if row["status"] == _HZ_NO_MESSAGE:
+        return "%s\n" % text
+    lines = [_HZ_RATE_LINE % row["rate_hz"],
+             _HZ_DELTA_LINE % (row["min_interval_ms"] / 1e3,
+                               row["max_interval_ms"] / 1e3, row["std_dev_s"],
+                               row["samples"])]
+    if text is not None:
+        lines.append("\t" + text)
+    return "\n".join(lines) + "\n"
+
+
+def _hz_table_text(entries, measured, topic_width, separated):
+    """One block of the table: the header, its rule and a row per topic.
+
+    @a separated says a block went out before this one: one blank line sits between two
+    of them, so a stream of blocks reads as blocks and not as one long table. It is
+    written with the block it separates rather than after the block before it, so the
+    stream never ends on a blank line.
+    """
+    header = _hz_table_header(topic_width)
+    lines = [header, "=" * len(header)]
+    for entry, (row, note) in zip(entries, measured):
+        text = _hz_row_text(row, topic_width)
+        note = _hz_note_text(entry, row, note)
         if note is not None:
-            line = line.rstrip("\n") + "  " + note + "\n"
-        elif row["status"] == _HZ_NO_MESSAGE:
-            marker = (_HZ_WAITING_TEXT % entry.name if entry.reader is None
-                      else _HZ_NO_MESSAGE_TEXT)
-            line = line.rstrip("\n") + "  " + marker + "\n"
-        sys.stdout.write(line)
+            text += "  " + note
+        lines.append(text)
+    return ("\n" if separated else "") + "\n".join(lines) + "\n"
+
+
+def _print_block(entries, options, topic_width, separated):
+    """One block: every topic's numbers, as NDJSON or in one of the two forms.
+
+    @a separated is the table's blank line between two blocks; the single topic form has
+    no header to repeat and needs none (see _hz_table_text).
+    """
+    measured = [_measure(entry, options) for entry in entries]
+    if options.json:
+        for row, _ in measured:
+            sys.stdout.write(json.dumps(row) + "\n")
+    elif len(entries) == 1:
+        sys.stdout.write(_hz_single_text(entries[0], measured[0]))
+    else:
+        sys.stdout.write(_hz_table_text(entries, measured, topic_width, separated))
     sys.stdout.flush()
 
 
 def _print_windows(options, entries, stop, node):
-    """One row per topic every --interval-ms, until --count rows or the operator stops us.
+    """One block every --interval-ms, until --count blocks or the operator stops us.
 
     The window and the print cadence are two clocks: samples are taken continuously, so a
-    row boundary costs no arrival, and a row is printed every --interval-ms over whatever
-    the window holds at that moment. That is the split ros2 topic hz has, and it is what
-    keeps a slow topic from reporting a rate built on a single interval.
+    block boundary costs no arrival, and a block goes out every --interval-ms over
+    whatever the window holds at that moment. That is the split rostopic hz has, and it
+    is what keeps a slow topic from reporting a rate built on a single interval.
+
+    A block is one row per topic in the table, or the two lines of a single topic; the
+    single topic form announces its subscription once, before the first block.
+
+    A Ctrl-C does not eat the window it interrupted: the block that was being measured
+    when the signal arrived goes out before the command exits 0 (section 3.4).
 
     Returns EXIT_RUNTIME only for an explicit --timeout-ms that passed without a single
-    sample; everything else -- a topic that is not in the graph yet, a row without a
-    sample -- is a row and the command keeps going (section 2.1.1).
+    sample; everything else -- a topic that is not in the graph yet, a block without a
+    sample -- is a block and the command keeps going (section 2.1.1).
     """
-    header, render = _table_formatter(entries)
-    if not options.json:
-        sys.stdout.write(header)
+    topic_width = _hz_topic_width(entries)
+    if not options.json and len(entries) == 1:
+        sys.stdout.write(_HZ_SUBSCRIBED % entries[0].name + "\n")
         sys.stdout.flush()
     interval_ns = options.interval_ms * 1000000
     graph_poll_ns = toolkit.poll_interval_ms() * 1000000
     printed = 0
     now = time.monotonic_ns()
-    next_row = now + interval_ns
+    next_block = now + interval_ns
     next_poll = now
     while not stop.stopped and (not options.count or printed < options.count):
         taken = _drain(entries)
@@ -1066,17 +1158,15 @@ def _print_windows(options, entries, stop, node):
         if now >= next_poll:
             _attach_pending(node, entries)
             next_poll = now + graph_poll_ns
-        if now >= next_row:
-            # A row the interrupt cut short is not a measurement: what was measured are
-            # the rows that went out.
+        if now >= next_block:
             if stop.stopped:
                 break
             printed += 1
-            _print_row_set(entries, options, render)
-            next_row += interval_ns
-            if next_row <= now:
-                # A row that fell behind (a blocked write) does not come as a burst.
-                next_row = now + interval_ns
+            _print_block(entries, options, topic_width, separated=printed > 1)
+            next_block += interval_ns
+            if next_block <= now:
+                # A block that fell behind (a blocked write) does not come as a burst.
+                next_block = now + interval_ns
             late = [entry for entry in entries if entry.overdue()]
             if late:
                 for entry in late:
@@ -1087,17 +1177,19 @@ def _print_windows(options, entries, stop, node):
                 return EXIT_RUNTIME
             continue
         if not taken:
-            time.sleep(min(toolkit.stream_poll_seconds(), (next_row - now) / 1e9))
+            time.sleep(min(toolkit.stream_poll_seconds(), (next_block - now) / 1e9))
+    if stop.stopped:
+        _print_block(entries, options, topic_width, separated=printed > 0)
     return EXIT_OK
 
 
 def _command_hz(options):
-    """The publishing rate of every named topic, one row every --interval-ms.
+    """The publishing rate of every named topic, one block every --interval-ms.
 
-    Exit codes: 0 when --count rows were printed or the operator interrupted the command,
+    Exit codes: 0 when --count blocks were printed or the operator interrupted the command,
     1 only when an explicit --timeout-ms passed without a single sample, 2 for a usage
     error. A topic that carries no data, or that is not in the graph yet, is a waiting
-    row -- never an exit (section 2.1.1).
+    block -- never an exit (section 2.1.1).
     """
     names = [toolkit.normalize_topic(topic) for topic in options.topics]
     context = _context(options)

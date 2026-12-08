@@ -35,6 +35,7 @@ The environment supplies the paths CTest configured:
 
 import json
 import os
+import re
 import shutil
 import signal
 import subprocess
@@ -194,33 +195,71 @@ def _run_until(argv, env, probe=None, accepts=None):
         time.sleep(RETRY_INTERVAL_SECONDS)
 
 
-def _hz_rows(text):
-    """The measurement rows of one hz run: the header line is not a row."""
-    lines = [line for line in text.splitlines() if line.strip()]
-    if lines and lines[0].startswith("TOPIC"):
-        return lines[1:]
-    return lines
+#: The one tab indented line of a single topic block: the arrival intervals of the
+#: window, in seconds, and how many of them the window holds.
+_HZ_DELTA_LINE = re.compile(r"^min: (?P<min>[0-9.]+)s max: (?P<max>[0-9.]+)s "
+                            r"std dev: (?P<std_dev>[0-9.]+)s window: (?P<window>[0-9]+)$")
+
+
+def _hz_table_rows(text):
+    """The topic rows of the table form: header, rule and the gap between blocks are not."""
+    return [line for line in text.splitlines()
+            if line.strip() and not line.strip().startswith("topic")
+            and set(line.strip()) != {"="}]
 
 
 def _hz_rate(row):
-    """The RATE column of one human readable hz row."""
+    """The rate column of one table row."""
     return float(row.split()[1])
 
 
-def _hz_samples(row):
-    """The SAMPLES column of one human readable hz row: the intervals in the window."""
-    return int(row.split()[4])
+def _hz_window(row):
+    """The window column of one table row: the arrival intervals the window holds."""
+    return int(row.split()[5])
 
 
-def _hz_rates_in_range(text, rows, low=17.0, high=23.0):
-    """True when @p rows rows were printed and every one of them measured a rate."""
-    printed = _hz_rows(text)
-    if len(printed) != rows:
+def _hz_blocks(text):
+    """The blocks of the single topic form, one dict per block.
+
+    A block is the two lines of a measurement -- "average rate: N" and the tab indented
+    min/max/std dev/window line -- or the single line of a topic without a new sample.
+    The banner and the note of a measurement (the gap a resume spans, the warming up
+    marker) belong to no block of their own, which is what lets a case count blocks.
+    """
+    blocks = []
+    current = None
+    for line in text.splitlines():
+        stripped = line.strip()
+        if not stripped or stripped.startswith("subscribed to ["):
+            continue
+        if stripped.startswith("average rate: "):
+            current = {"rate": float(stripped[len("average rate: "):]), "min": None,
+                       "max": None, "std_dev": None, "window": None, "notes": []}
+            blocks.append(current)
+        elif stripped.startswith("min: "):
+            fields = _HZ_DELTA_LINE.match(stripped)
+            current["min"] = float(fields.group("min"))
+            current["max"] = float(fields.group("max"))
+            current["std_dev"] = float(fields.group("std_dev"))
+            current["window"] = int(fields.group("window"))
+        elif stripped.startswith("no new message"):
+            current = {"rate": None, "min": None, "max": None, "std_dev": None,
+                       "window": None, "notes": [stripped]}
+            blocks.append(current)
+        else:
+            current["notes"].append(stripped)
+    return blocks
+
+
+def _hz_rates_in_range(text, blocks, low=17.0, high=23.0):
+    """True when @p blocks blocks were printed and every one of them measured a rate."""
+    printed = _hz_blocks(text)
+    if len(printed) != blocks:
         return False
-    for row in printed:
-        if "no new message" in row:
+    for block in printed:
+        if block["rate"] is None:
             return False
-        if not low <= _hz_rate(row) <= high:
+        if not low <= block["rate"] <= high:
             return False
     return True
 
@@ -435,23 +474,29 @@ class TopicCommandCase(unittest.TestCase):
         self.assertGreater(entry["rate_hz"], 0.0)
         self.assertEqual(entry["status"], "ok")
 
-    def testHzCountIsTheNumberOfRows(self):
-        """--count limits printed rows; the window fills behind them and stops at N."""
+    def testHzCountIsTheNumberOfBlocks(self):
+        """--count limits printed blocks; the window fills behind them and stops at N."""
         completed = _run_until(
             [self.tool, "topic", "hz", self.topic, "--count", "3", "--interval-ms", "500",
              "--window", "50", "--domain-id", str(CODEC_DOMAIN)], self.env, self._graph,
             lambda done: done.returncode == 0 and _hz_rates_in_range(
                 done.stdout, 3, low=19.0, high=21.0))
         self.assertEqual(completed.returncode, 0, _message(completed))
-        rows = _hz_rows(completed.stdout)
-        # The header is printed once; --count counts printed rows, not header lines.
-        self.assertEqual(len(rows), 3, completed.stdout)
-        for row in rows:
-            self.assertTrue(row.startswith(self.topic), row)
-            self.assertGreaterEqual(_hz_rate(row), 19.0, completed.stdout)
-            self.assertLessEqual(_hz_rate(row), 21.0, completed.stdout)
+        blocks = _hz_blocks(completed.stdout)
+        # The banner is printed once for the run; --count counts blocks, not its lines.
+        self.assertEqual(len(blocks), 3, completed.stdout)
+        self.assertEqual(completed.stdout.count("subscribed to [%s]" % self.topic), 1,
+                         completed.stdout)
+        for block in blocks:
+            self.assertGreaterEqual(block["rate"], 19.0, completed.stdout)
+            self.assertLessEqual(block["rate"], 21.0, completed.stdout)
+            # The single topic form prints the intervals themselves, in seconds: a 20 Hz
+            # topic is one arrival every 50 ms, whatever a rate column would say.
+            self.assertGreaterEqual(block["min"], 0.045, completed.stdout)
+            self.assertLessEqual(block["max"], 0.055, completed.stdout)
+            self.assertGreaterEqual(block["std_dev"], 0.0, completed.stdout)
         # The window keeps the newest 50 arrival intervals: it grows, never past 50.
-        counts = [_hz_samples(row) for row in rows]
+        counts = [block["window"] for block in blocks]
         self.assertTrue(all(0 < count <= 50 for count in counts), counts)
         self.assertGreater(counts[-1], counts[0], counts)
 
@@ -469,22 +514,29 @@ class TopicCommandCase(unittest.TestCase):
             self.assertEqual(set(entry), {
                 "topic", "type_name", "samples", "window", "interval_ms", "rate_hz",
                 "min_rate_hz", "max_rate_hz", "mean_interval_ms", "min_interval_ms",
-                "max_interval_ms", "status"})
+                "max_interval_ms", "std_dev_s", "status"})
             self.assertEqual(entry["topic"], self.topic)
             self.assertEqual(entry["window"], 300)
             self.assertEqual(entry["interval_ms"], 300)
             self.assertEqual(entry["status"], "ok")
             self.assertGreater(entry["samples"], 0)
             self.assertLessEqual(entry["samples"], 300)
+            # The deviation is an interval in seconds, like the two beside it.
+            self.assertGreater(entry["std_dev_s"], 0.0)
+            self.assertLess(entry["std_dev_s"], 1.0)
 
     def testHzOfTwoTopicsPrintsOneRowForEach(self):
         completed = self._topic("hz", self.topic, self.second_topic, "--count", "1",
                                 "--interval-ms", "300")
         self.assertEqual(completed.returncode, 0, _message(completed))
-        rows = _hz_rows(completed.stdout)
+        rows = _hz_table_rows(completed.stdout)
         self.assertEqual(len(rows), 2, completed.stdout)
         self.assertIn(self.topic, rows[0])
         self.assertIn(self.second_topic, rows[1])
+        # The table, its columns and the rule under the header, exactly once: this run
+        # printed one block and the header belongs to the block, not to the run.
+        self.assertEqual(completed.stdout.count("min_delta"), 1, completed.stdout)
+        self.assertIn("=" * 79, completed.stdout)
 
     def testHzJsonCarriesOneObjectPerTopicPerRow(self):
         completed = self._topic("hz", self.topic, self.second_topic, "--count", "2",
@@ -500,34 +552,42 @@ class TopicCommandCase(unittest.TestCase):
         completed = self._topic("hz", self.silent_topic, "--count", "3",
                                 "--interval-ms", "300", "--timeout-ms", "20000")
         self.assertEqual(completed.returncode, 0, _message(completed))
-        rows = _hz_rows(completed.stdout)
-        self.assertEqual(len(rows), 3, completed.stdout)
-        for row in rows:
-            self.assertIn(self.silent_topic, row)
-            self.assertIn("no new message", row)
+        blocks = _hz_blocks(completed.stdout)
+        self.assertEqual(len(blocks), 3, completed.stdout)
+        for block in blocks:
+            # No numbers to keep: in the single topic form the line is the whole block.
+            self.assertIsNone(block["rate"], completed.stdout)
+            self.assertEqual(block["notes"], ["no new message"], completed.stdout)
+        self.assertEqual(completed.stdout.count("subscribed to [%s]" % self.silent_topic),
+                         1, completed.stdout)
 
     def testHzOfAnAbsentTopicWaitsInsteadOfFailing(self):
         """Nothing at all on the name: two waiting rows and exit code 0 (2.1.1)."""
         completed = self._topic("hz", "/no/such/topic", "--count", "2",
                                 "--interval-ms", "300", "--timeout-ms", "20000", once=True)
         self.assertEqual(completed.returncode, 0, _message(completed))
-        rows = _hz_rows(completed.stdout)
-        self.assertEqual(len(rows), 2, completed.stdout)
-        for row in rows:
-            self.assertIn("no new message (waiting for /no/such/topic to appear)", row)
+        blocks = _hz_blocks(completed.stdout)
+        self.assertEqual(len(blocks), 2, completed.stdout)
+        for block in blocks:
+            self.assertEqual(
+                block["notes"],
+                ["no new message (waiting for /no/such/topic to appear)"], completed.stdout)
 
     def testHzStartsMeasuringWhenThePublisherAppears(self):
         """A name the graph does not know yet is watched, not rejected (2.1.1)."""
         topic = "/astra_tools/late"
         completed, stderr = self._run_while_publishing(topic, "--count", "14",
                                                        "--interval-ms", "400")
-        rows = _hz_rows(completed)
-        self.assertEqual(len(rows), 14, completed)
-        self.assertIn("no new message", rows[0])
-        measured = [row for row in rows if "no new message" not in row]
+        blocks = _hz_blocks(completed)
+        self.assertEqual(len(blocks), 14, completed)
+        # The first block is the waiting one: the name is not in the graph until the
+        # publisher starts a second into the run.
+        self.assertEqual(len(blocks[0]["notes"]), 1, completed)
+        self.assertIn("no new message", blocks[0]["notes"][0], completed)
+        measured = [block for block in blocks if block["rate"] is not None]
         self.assertTrue(measured, "no window reported a rate: %s" % completed)
-        self.assertGreaterEqual(_hz_rate(measured[-1]), 17.0, completed)
-        self.assertLessEqual(_hz_rate(measured[-1]), 23.0, completed)
+        self.assertGreaterEqual(measured[-1]["rate"], 17.0, completed)
+        self.assertLessEqual(measured[-1]["rate"], 23.0, completed)
 
     def testHzOfAQuietTopicKeepsItsLastMeasurement(self):
         """A row without a sample keeps the statistics the window already holds."""
@@ -591,9 +651,52 @@ class TopicCommandCase(unittest.TestCase):
             _stop(process)
         self.assertEqual(process.returncode, 0, stderr)
         self.assertNotIn("Traceback", stderr)
-        rows = _hz_rows(stdout)
-        self.assertGreaterEqual(len(rows), 2, stdout)
-        self.assertIn("no new message", rows[-1])
+        blocks = _hz_blocks(stdout)
+        self.assertGreaterEqual(len(blocks), 2, stdout)
+        self.assertEqual(blocks[-1]["notes"], ["no new message"], stdout)
+
+    def testHzPrintsTheLastBlockWhenInterrupted(self):
+        """Ctrl-C prints the block that was being measured, and the run still exits 0.
+
+        The signal only raises a flag, so the loop leaves through its own exit: the block
+        the interrupt cut short is printed before the command returns 0 (section 3.4).
+        The interval is longer than the whole run, so the one block that comes out can
+        only be the interrupt's -- the loop never reached its first one.
+        """
+        topic = "/astra_tools/interrupted-mid-block"
+        process = subprocess.Popen(
+            [self.tool, "topic", "hz", topic, "--interval-ms", "5000",
+             "--domain-id", str(CODEC_DOMAIN)], env=self.env,
+            stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+        publisher = None
+        try:
+            publisher, _ = _start(
+                [sys.executable, os.path.join(TESTS_DIRECTORY, "publish_fixture.py"),
+                 "--topic", topic, "--type-name", TYPE_NAME, "--schema-hash", SCHEMA_HASH,
+                 "--payload", os.path.join(self.directory, "payload.bin"),
+                 "--domain-id", str(CODEC_DOMAIN), "--rate-hz", "20"], self.env)
+            # Long enough for discovery to match the reader, far short of the 5 s
+            # interval: the loop has not printed a block of its own yet.
+            time.sleep(2.0)
+            process.send_signal(signal.SIGINT)
+            stdout, stderr = process.communicate(timeout=60)
+        finally:
+            if publisher is not None:
+                _stop(publisher)
+                for stream in (publisher.stdout, publisher.stderr):
+                    stream.close()
+            _stop(process)
+        self.assertEqual(process.returncode, 0, stderr)
+        self.assertNotIn("Traceback", stderr)
+        blocks = _hz_blocks(stdout)
+        self.assertEqual(len(blocks), 1, stdout)
+        # A whole measurement -- both lines, the interval line included.
+        last = blocks[0]
+        for key in ("rate", "min", "max", "std_dev", "window"):
+            self.assertIsNotNone(last[key], stdout)
+        self.assertGreaterEqual(last["rate"], 17.0, stdout)
+        self.assertLessEqual(last["rate"], 23.0, stdout)
+        self.assertGreater(last["window"], 0, stdout)
 
     def testHzGivesUpWhenAnExplicitTimeoutPasses(self):
         completed = self._topic("hz", self.silent_topic, "--count", "5",
@@ -607,11 +710,11 @@ class TopicCommandCase(unittest.TestCase):
         completed = self._topic("hz", self.topic, "--count", "3", "--interval-ms", "400",
                                 "--window", "5")
         self.assertEqual(completed.returncode, 0, _message(completed))
-        rows = _hz_rows(completed.stdout)
-        self.assertEqual(len(rows), 3, completed.stdout)
-        for row in rows:
-            self.assertLessEqual(_hz_samples(row), 5, completed.stdout)
-        self.assertEqual(_hz_samples(rows[-1]), 5, completed.stdout)
+        blocks = _hz_blocks(completed.stdout)
+        self.assertEqual(len(blocks), 3, completed.stdout)
+        for block in blocks:
+            self.assertLessEqual(block["window"], 5, completed.stdout)
+        self.assertEqual(blocks[-1]["window"], 5, completed.stdout)
 
     def testHzOfASlowTopicAveragesRealIntervals(self):
         """A 2 Hz topic proves the rates come from a window of intervals, not one sample.
@@ -634,6 +737,10 @@ class TopicCommandCase(unittest.TestCase):
         for key in ("rate_hz", "min_rate_hz", "max_rate_hz"):
             self.assertGreaterEqual(last[key], 1.7, "%s of %s" % (key, completed))
             self.assertLessEqual(last[key], 2.3, "%s of %s" % (key, completed))
+        # The same window as arrival intervals: half a second each, tightly spread.
+        self.assertGreaterEqual(last["min_interval_ms"], 400.0, completed)
+        self.assertLessEqual(last["max_interval_ms"], 600.0, completed)
+        self.assertLessEqual(last["std_dev_s"], 0.1, completed)
 
     def testTypePrintsTheTypeNameOfOneTopic(self):
         completed = self._topic("type", self.topic)

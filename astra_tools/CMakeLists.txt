@@ -196,6 +196,7 @@ if (ASTRA_BUILD_TESTS)
             "codec_consistency:test_codec_consistency.py"
             "cli:test_cli_integration.py"
             "hz_resume:test_hz_resume.py"
+            "hz_output:test_hz_output.py"
             "completion:test_completion.py"
             "daemon:test_daemon.py")
         string(REPLACE ":" ";" _astra_tools_python_pair "${_astra_tools_python_case}")
