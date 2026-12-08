@@ -283,9 +283,11 @@ CMake 目标的形状：目录一个、包五个，所以原型是 `astra_add_mo
         REGISTRY_COMPONENT astra_<package>
         INSTALL_HEADERS <package>/msg  # 本包自己的那一级命名空间目录
         HEADER_COMPONENT astra_<package>
-        TYPE_SUPPORT_BRIDGE)
+        TYPE_SUPPORT_BRIDGE
+        PYTHON_PACKAGE <package>       # share/astra/python/<package>/msg/__init__.py
+        PYTHON_COMPONENT astra_<package>)
 
-一次调用产出四样东西（都挂在同一个目标上）：
+一次调用产出五样东西（都挂在同一个目标上）：
 
 1. **C++ 类型 + schema 表**：每个输入 .idl 一个 `<stem>_types.cc`，每个类型一个头，路径是它的
    IDL 名字（`<package>/msg/<snake_case>.hpp`；同一目录树还会生成 import 闭包里的别的包的头，
@@ -297,13 +299,16 @@ CMake 目标的形状：目录一个、包五个，所以原型是 `astra_add_mo
    （`"builtin_interfaces/msg/Time.h"`），所以本目录在 configure 时建一棵**镜像 include 根**
    `build/…/dds_include/<package>/msg/<stem>.h`（符号链接，指向 idlc 写的文件），五个目标
    共用，生成 C 的编译因此能找到同包与上游的 `.h`；
-4. **类型注册表**：`types/index.json` + 每类型一个 JSON（§6）。
+4. **类型注册表**：`types/index.json` + 每类型一个 JSON（§6）；
+5. **Python 消息包**：`python/<package>/{__init__.py,msg/__init__.py}`（§5.1），
+   `--python-module __init__` 让生成物直接就是 `msg/__init__.py`。
 
 安装（`COMPONENT astra_<package>`，即该包的 .deb）：
 
     <prefix>/lib/libastra_common_interfaces__<package>.so
     <prefix>/include/<package>/msg/*.hpp        # 只有本包自己的类型
     <prefix>/share/astra/types/<package>/       # 只有本包声明的类型
+    <prefix>/share/astra/python/<package>/      # 只有本包声明的类型的 Python 类
 
 生成头按**目录**安装（`INSTALL_HEADERS <package>/msg`，即在 prefix 里保留 `include/<package>/msg/`
 这一级），而不是把整个生成目录装进去：那个目录里还有 import 闭包的别的包的头，整目录安装会把同一个头
@@ -311,6 +316,41 @@ CMake 目标的形状：目录一个、包五个，所以原型是 `astra_add_mo
 include 接口同样把生成目录与 vendored Cyclone 路径摘掉（`astra_parameters` 是同一做法的先例），
 否则装出来的 `astraTargets.cmake` 会写上构建机的路径、并让 `find_package(astra)` 去解析一个
 消费方看不到的 vendored 目标。
+
+### 5.1 Python 接口：九个包 → 九个 Python 包
+
+每个消息包除了 C++ 类型、注册表和生成头，还装一份 Python 投影，目录名就是 IDL 包名，装进
+`share/astra/python`（`setup.sh` 唯一放进 `PYTHONPATH` 的目录，与 `astra_rclpy` 同一个根）：
+
+    <prefix>/share/astra/python/
+    ├── astra_rclpy/            astra_tools/                     # 已有
+    ├── builtin_interfaces/__init__.py  msg/__init__.py          #  2 个类
+    ├── std_msgs/__init__.py            msg/__init__.py          # 30 个类
+    ├── geometry_msgs/…                                          # 33 个
+    ├── sensor_msgs/…                                            # 27 个
+    ├── nav_msgs/…                                               #  8 个
+    ├── stereo_msgs/…                                            #  1 个
+    ├── trajectory_msgs/…                                        #  4 个
+    ├── visualization_msgs/…                                     # 12 个
+    ├── shape_msgs/…                                             #  4 个
+    └── diagnostic_msgs/…                                        #  3 个
+
+```bash
+source /opt/astra/setup.bash
+python3 -c "from std_msgs.msg import Header; print(Header.__name__)"    # Header
+```
+
+三点与 §5 的五样产物一脉相承：
+
+- **归属**：一个包只生成并安装自己**声明**的类型的类，因此 `share/astra/python/<package>/` 与
+  `types/<package>/`、`include/<package>/msg/` 一一对应。`std_msgs` 的 `Header` 有成员
+  `builtin_interfaces::msg::Time`，但 `builtin_interfaces/msg/__init__.py` 由
+  `astra-builtin-interfaces` 出，不是副本。
+- **跨包**：生成器把引用写成 `from builtin_interfaces.msg import Time`，只写用到的类、去重、排序
+  （规则与失败情形见 `docs/design/astra_rclpy.md` §5.5）。
+- **依赖**：Python 侧的 import 关系与 §5 的 `IDL_DEPENDS`、以及 `docs/05-packaging.md` §4 的
+  `Depends` 是同一条链，所以装了 `astra-nav-msgs` 就能 import `geometry_msgs`，
+  不需要为 Python 另加依赖条目；生成用的 `-I` 列表也与 C++ 完全共用。
 
 ## 6. 注册表与打包
 
@@ -333,6 +373,9 @@ include 接口同样把生成目录与 vendored Cyclone 路径摘掉（`astra_pa
 `astra-std-msgs`，`astra_visualization_msgs` → `astra-visualization-msgs`）。**每个 .deb
 只装自己的注册表**：注册表按 `PACKAGE` 目录安装
 （`REGISTRY_COMPONENT`），`astra-idl` 的 .deb 里没有这些目录，十个包之间也互不覆盖。
+**Python 文件走同一条规则**：`PYTHON_COMPONENT` 就是该包的 COMPONENT，所以
+`astra-std-msgs.deb` 装的是 `share/astra/python/std_msgs/`，`astra-idl.deb` 里一个
+`.py` 都没有（装好的前缀里可以用 `dpkg -S share/astra/python/std_msgs/msg/__init__.py` 核对）。
 
 **包间依赖要显式声明**：`libastra_common_interfaces__sensor_msgs.so` 自己编译了 import 来的
 std/geometry/builtin 类型吗？没有——但它的**生成头**要 include 上游的生成头，而头是被编译的、

@@ -211,8 +211,9 @@ idl_msgs_gen -o <cpp-out> -I <idl-dir> --python-out <py-out> --python-module <mo
 
 - 与 C++ 头、schema 表、类型注册表（`types/*.json`）**同一次生成、同一份 TypeModel**：Python 类不是第二套类型模型，
   它是同一模型的又一次投影（`render_python_module` 与 `render_type_registry` 在 `astra_idl` 里共用 `render_type_document`）。
-- 一个模块（`<module>.py`）承载一次生成里的全部类型；一个类型一个类，类名是类型全名的最后一段。
-  同一模块内两个类型重名 ⇒ 生成失败并指出两个全名（Python 里两个类不能同名）。
+- 一个模块（`<module>.py`）承载本次生成**声明的**全部类型；一个类型一个类，类名是类型全名的最后一段。
+  只被 `#include` 带进来、不是本次输入的 .idl 里的类型不在这里定义类，而是从它所属的包 import
+  （§5.5）。两个类型（不论来自哪个包）映射到同一个类名 ⇒ 生成失败并指出两个全名。
 - 生成顺序：枚举在前，结构体按“默认值会构造谁”的依赖排序（`Device primary;` 要求 `Device` 先定义；
   `sequence<Device>` 默认是 `[]`，不构成依赖）。按值自递归（`struct A { A a; }`）⇒ 生成失败并说明原因。
 - 枚举是**常量命名空间**（`Color.RED == 0`），与 rosidl 的 Python 生成物同形，不是 `IntEnum`。
@@ -275,6 +276,63 @@ __astra_schema_hash__ = hex_lower(SHA-256(<该类型的注册表 JSON，idl_file
 
 消息类自带 schema，所以**编码/解码不需要注册表**；注册表是给“只拿到 topic 与字节”的进程用的（工具、诊断）。
 两者描述同一份模型，`test_cross_language.py` 与 `test_registry.py` 各自从一侧进入并校验。
+### 5.5 消息包的 Python 接口
+
+`--python-module __init__` 让同一次生成直接写成 Python 包的 `msg/__init__.py`，于是每个消息包在
+`share/astra/python` 下有与 ROS 2 同形的两份文件：
+
+```text
+<prefix>/share/astra/python/std_msgs/__init__.py        # 空，有它才能 import
+<prefix>/share/astra/python/std_msgs/msg/__init__.py    # 30 个类，idl_msgs_gen 生成
+```
+
+用法与 ROS 2 逐字相同，上游示例不用改一行：
+
+```python
+from std_msgs.msg import Header
+from nav_msgs.msg import Odometry
+```
+
+**命名规则**：IDL 全限定名 `pkg::msg::Type` → 模块 `pkg.msg`、类 `Type`（与 C++/IDL **同名，不做
+snake_case**）；`pkg::sub::msg::Type` 同理映射到 `pkg.sub.msg`。类名与 C++ 侧一致是刻意的：一个类型在
+两门语言里只有一个拼写。
+
+**跨包引用**：本模块**只给自己声明的类型定义类**，成员引用了别的包声明的类型时生成器写一行 import：
+
+| 情况 | 生成物 |
+|---|---|
+| `Header` 的成员是 `builtin_interfaces::msg::Time` | `from builtin_interfaces.msg import Time` |
+| 一个包里有多个成员类型来自同一个包 | `from geometry_msgs.msg import Point, Pose`（一行，去重，按类名排序） |
+| 没有跨包引用（如 `chatter.idl`） | 不写任何 import 行，生成物与此前逐字相同 |
+
+- 只 import **真正用到的类**（成员类型），不写星号 import；模块按 `pkg.msg` 排序，类名按字母排序，
+  同一份输入永远生成同一份文本。
+- `type(odom.pose.pose.position).__module__ == "geometry_msgs.msg"`：嵌套成员拿到的是那个包里的类，
+  不是本模块里的副本，所以 `isinstance`、`__eq__`、以及跨包的类型身份都成立。
+- 同一个类名来自两个不同的包（例如两个包都有 `Header`）⇒ **生成失败**，错误信息给出两个全名与各自的包：
+  一个模块一个名字只能有一个含义，要改的是 IDL。
+- 归属与 schema 是两件事：`__astra_classes__` 只放本模块声明 + 直接引用的类（**引用谁就用谁的类**），
+  而 `__astra_types__` 承载**引用闭包**的 schema 文档。原因是 codec 解析嵌套 schema 时从“被编码的那个类
+  所在的模块”查起（`message.schema_of`），第二层、第三层的成员也必须在同一个模块里查得到，
+  所以模块仍然自带编码所需的全部 schema，不需要装注册表。
+
+**给自己的包加消息**：`.idl` 放进 `<pkg>/msg/`，CMake 里给 `astra_generate_idl_types()` 多传两个参数即可。
+C++ 头、schema 表、注册表与 Python 模块出自**同一次生成**（同一 `-I` 列表、同一 `IDL_DEPENDS` 闭包，
+不为 Python 另开一套路径）：
+
+```cmake
+astra_generate_idl_types(TARGET my_msgs
+    IDLS ${_my_idls}                                   # glob(my_msgs/msg/*.idl)
+    INCLUDE_DIRS "${CMAKE_CURRENT_SOURCE_DIR}"
+    IDL_DEPENDS astra_common_interfaces__std_msgs   # -I / 链接 / 构建顺序，跨包 #include 也靠它解析
+    INSTALL_HEADERS my_msgs/msg
+    HEADER_COMPONENT astra_my_msgs
+    PYTHON_PACKAGE my_msgs        # 生成并安装 share/astra/python/my_msgs/{__init__,msg/__init__}.py
+    PYTHON_COMPONENT astra_my_msgs)   # 进自己的 .deb，不进 astra-idl
+```
+
+不传 `PYTHON_PACKAGE` 时行为与此前逐字等价：不生成、不安装任何 Python 文件，也不改目标的任何属性。
+
 ## 6. 编码规则（XCDR1）
 
 与 `astra_typesupport` 的 `TypeSupport<T>` **同一套规则**（docs/08-type-model.md §5）：小端、每个成员相对样本起点按自然对齐、

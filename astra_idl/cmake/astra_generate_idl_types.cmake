@@ -15,7 +15,9 @@ include(GNUInstallDirs)
 #                          IDLS <a.idl> [<b.idl> ...]
 #                          [INCLUDE_DIRS <dir> ...]
 #                          [INSTALL_HEADERS <tree-dir> ...]
-#                          [HEADER_COMPONENT <component>])
+#                          [HEADER_COMPONENT <component>]
+#                          [PYTHON_PACKAGE <pkg>]
+#                          [PYTHON_COMPONENT <component>])
 #
 # Runs idl_msgs_gen over every .idl listed in IDLS, inside the build tree:
 #   * one header per type, at the path of the type's IDL name
@@ -38,6 +40,22 @@ include(GNUInstallDirs)
 # listed are installed: the generation directory of one call also holds the headers
 # of the packages it imports, and installing those would put the same file in two
 # .debs. Without INSTALL_HEADERS the target installs no generated header.
+#
+# PYTHON_PACKAGE <pkg> also generates the Python interface of the message package <pkg>
+# (docs/design/astra_rclpy.md section 5), in the layout ROS 2 gives a message package:
+#
+#   <gen>/python/<pkg>/__init__.py       empty, so <pkg> is importable
+#   <gen>/python/<pkg>/msg/__init__.py   one class per type of that package
+#
+# and installs the directory into ${CMAKE_INSTALL_DATADIR}/astra/python (COMPONENT
+# PYTHON_COMPONENT, astra_idl unless given), i.e. next to astra_rclpy, the directory
+# setup.sh puts on PYTHONPATH. The module is written by the same idl_msgs_gen run as the
+# C++ types -- same -I list, same IDL_DEPENDS closure -- so the two projections cannot
+# describe different models. A type the call only imports is not generated again: the
+# module imports its class from the module of the package that declares it, so
+# "from std_msgs.msg import Header" and a geometry_msgs member of a nav_msgs type are the
+# classes of those packages and never copies of them. Without PYTHON_PACKAGE nothing is
+# generated and nothing is installed for Python.
 #
 # The registry of docs/09-type-registry.md is installed into
 # ${CMAKE_INSTALL_DATADIR}/astra/types of the install prefix (COMPONENT astra_idl, or the
@@ -94,7 +112,7 @@ include(GNUInstallDirs)
 # table live in that library) and orders the two generation steps with add_dependencies.
 function(astra_generate_idl_types)
     cmake_parse_arguments(ARG "INSTALL_REGISTRY;TYPE_SUPPORT_BRIDGE"
-        "TARGET;PACKAGE;REGISTRY_COMPONENT;HEADER_COMPONENT"
+        "TARGET;PACKAGE;REGISTRY_COMPONENT;HEADER_COMPONENT;PYTHON_PACKAGE;PYTHON_COMPONENT"
         "IDLS;INCLUDE_DIRS;IDL_DEPENDS;INSTALL_HEADERS" ${ARGN})
 
     if (NOT ARG_TARGET)
@@ -210,16 +228,43 @@ function(astra_generate_idl_types)
         endforeach ()
     endif ()
 
+    # --- the Python interface of this message package (see PYTHON_PACKAGE above) ---
+    set(_python_output)
+    set(_python_flags)
+    if (ARG_PYTHON_PACKAGE)
+        set(_python_dir "${_gen_dir}/python/${ARG_PYTHON_PACKAGE}")
+        # The package layout of ROS 2, from one generator run: <pkg>/msg/__init__.py holds
+        # the classes, and <pkg>/__init__.py is what makes <pkg> importable at all.
+        set(_python_flags --python-out "${_python_dir}/msg" --python-module __init__)
+        # The package marker is empty by construction, so configure time is soon enough for
+        # it; the msg/ module next to it is an output of the run below.
+        file(MAKE_DIRECTORY "${_python_dir}")
+        file(WRITE "${_python_dir}/__init__.py" "")
+        set(_python_output "${_python_dir}/msg/__init__.py")
+        if (NOT ARG_PYTHON_COMPONENT)
+            set(ARG_PYTHON_COMPONENT astra_idl)
+        endif ()
+        # No trailing slash: the directory itself is copied, so the prefix carries
+        # <datadir>/astra/python/<pkg>/msg/__init__.py. *.py only, like the astra_rclpy
+        # package: a __pycache__ of a build tree import is not part of the prefix.
+        install(DIRECTORY "${_python_dir}"
+            DESTINATION "${CMAKE_INSTALL_DATADIR}/astra/python"
+            COMPONENT ${ARG_PYTHON_COMPONENT}
+            FILES_MATCHING PATTERN "*.py" PATTERN "__pycache__" EXCLUDE)
+    endif ()
+
     # The per type headers are not declared as outputs: their names depend on the
     # IDL content (one per type), and Ninja only needs the .cc files it compiles.
     # They are written by the same command, so they exist before the first compile.
     set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS ${_absolute_idls})
     add_custom_command(
         # The bridge files are outputs of the same run; without them Ninja has no rule
-        # for the translation unit the opt in flag adds to the target.
-        OUTPUT ${_idl_sources} ${_idl_bridge_sources}
+        # for the translation unit the opt in flag adds to the target. The Python module is
+        # one more output of it, so "build the target" and "no Python module" cannot happen.
+        OUTPUT ${_idl_sources} ${_idl_bridge_sources} ${_python_output}
         COMMAND "${CMAKE_COMMAND}" -E make_directory "${_gen_dir}"
-        COMMAND ${_idl_msgs_gen_command} -o "${_gen_dir}" ${_include_flags} ${_absolute_idls}
+        COMMAND ${_idl_msgs_gen_command} -o "${_gen_dir}" ${_include_flags} ${_python_flags}
+                ${_absolute_idls}
         DEPENDS ${_absolute_idls} ${_idl_msgs_gen_dep}
         COMMENT "astra_idl: generating IDL types, schema tables and type registry for '${ARG_TARGET}'"
         VERBATIM)

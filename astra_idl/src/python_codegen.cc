@@ -19,9 +19,11 @@
  *****************************************************************************/
 #include "astra/idl/detail/python_codegen.hpp"
 
+#include <algorithm>
 #include <cstddef>
 #include <cstdint>
 #include <map>
+#include <set>
 #include <string>
 #include <utility>
 #include <vector>
@@ -133,6 +135,33 @@ namespace astra
                         converted += full_name[index];
                     }
                     return converted;
+                }
+
+                /// The module a referenced type is imported from: "builtin_interfaces::msg::Time"
+                /// -> "builtin_interfaces.msg", i.e. <pkg>/msg/__init__.py on PYTHONPATH
+                /// (docs/design/astra_rclpy.md section 5). Empty when @p full_name carries no
+                /// package component, e.g. a top level "Time".
+                std::string module_name_of(const std::string& full_name)
+                {
+                    std::string module = reference_name(full_name);
+                    const std::size_t separator = module.find_last_of('/');
+                    if (separator == std::string::npos)
+                    {
+                        return std::string();
+                    }
+                    module.erase(separator);
+                    std::replace(module.begin(), module.end(), '/', '.');
+                    return module;
+                }
+
+                /// The struct or enum one member names, i.e. the type whose Python class the
+                /// generated code spells: the member itself, or the element of a container.
+                /// Empty for a primitive member.
+                std::string referenced_type_of(const FieldModel& field)
+                {
+                    const bool composite = field.element_kind == typesupport::FieldKind::kStruct ||
+                        field.element_kind == typesupport::FieldKind::kEnum;
+                    return composite ? field.element_name : std::string();
                 }
 
                 /// IDL type name of one scalar kind, in the spelling rosidl uses
@@ -292,19 +321,21 @@ namespace astra
 
                 /// Enumerations first, then the structures in an order where every class a
                 /// default value constructs is defined before the class that constructs it.
-                bool order_types(const FrontendResult& model, std::vector<const TypeModel*>* ordered,
-                                 std::string* error)
+                /// @p types are the types this module defines a class for; a type it only
+                /// imports is defined by its own module, so it imposes no order here.
+                bool order_types(const std::vector<const TypeModel*>& types,
+                                 std::vector<const TypeModel*>* ordered, std::string* error)
                 {
                     std::vector<const TypeModel*> remaining;
-                    for (const TypeModel& type : model.types)
+                    for (const TypeModel* type : types)
                     {
-                        if (type.is_enum)
+                        if (type->is_enum)
                         {
-                            ordered->push_back(&type);
+                            ordered->push_back(type);
                         }
                         else
                         {
-                            remaining.push_back(&type);
+                            remaining.push_back(type);
                         }
                     }
                     while (!remaining.empty())
@@ -341,6 +372,26 @@ namespace astra
                         remaining = deferred;
                     }
                     return true;
+                }
+
+                /// Claim the Python class name of @p full_name, the name this module binds it to.
+                /// One name has one meaning inside a module, so a second type mapping to the
+                /// same name -- declared here or imported from another package -- is refused
+                /// instead of silently shadowing the first one.
+                bool claim_class_name(const std::string& full_name, std::map<std::string, std::string>* leaves,
+                                      std::string* error)
+                {
+                    const std::string leaf = leaf_name_of(full_name);
+                    const auto inserted = leaves->emplace(leaf, full_name);
+                    if (inserted.second)
+                    {
+                        return true;
+                    }
+                    *error = "the types '" + inserted.first->second + "' (" +
+                        module_name_of(inserted.first->second) + ") and '" + full_name + "' (" +
+                        module_name_of(full_name) + ") both map to the Python class name '" + leaf +
+                        "'; one module binds one name per class, so one of the two types has to be renamed";
+                    return false;
                 }
 
                 /// One generated class: the registry document of its type, the typed
@@ -416,10 +467,28 @@ namespace astra
                     return text;
                 }
 
-                /// The module: the licence header, the schema documents of every type of the
-                /// run, then one class per type in dependency order and the name to class map
-                /// a nested member is decoded through.
+                /// What one generated module takes from the message packages it references
+                /// instead of declaring itself (docs/design/astra_rclpy.md section 5).
+                struct PythonImports
+                {
+                    /// Module ("builtin_interfaces.msg") -> the class names taken from it, sorted
+                    /// by name, so one "from <module> import a, b" line carries all of them and
+                    /// the output does not depend on the order the members were declared in.
+                    std::map<std::string, std::vector<std::string>> by_module;
+                    /// Fully qualified name of every imported type, sorted.
+                    std::vector<std::string> names;
+                };
+
+                /// The module: the licence header, the imports of the packages it references, the
+                /// schema documents of every described type, then one class per type this run
+                /// declares in dependency order and the name to class map a nested member is
+                /// decoded through.
+                ///
+                /// @p ordered are the types this module defines a class for, @p described the
+                /// types whose schema document it carries (those plus every type it references)
+                /// and @p imports the classes it takes from another package.
                 std::string render_module(const FrontendResult& model, const std::vector<const TypeModel*>& ordered,
+                                          const std::vector<const TypeModel*>& described, const PythonImports& imports,
                                           std::string* error)
                 {
                     std::string text;
@@ -455,27 +524,47 @@ namespace astra
                     text += "describe different models.\n";
                     text += "\"\"\"\n\n";
                     text += "import json as _json\n\n";
-                    text += "from astra_rclpy.message import Message as _Message\n\n";
+                    text += "from astra_rclpy.message import Message as _Message\n";
+                    if (!imports.by_module.empty())
+                    {
+                        text += "# The classes of the types this package references and another package declares: a\n";
+                        text += "# nested member is the class of the module that owns the type, never a copy of it.\n";
+                        for (const auto& entry : imports.by_module)
+                        {
+                            text += "from " + entry.first + " import ";
+                            for (std::size_t index = 0; index < entry.second.size(); ++index)
+                            {
+                                text += index == 0 ? "" : ", ";
+                                text += entry.second[index];
+                            }
+                            text += "\n";
+                        }
+                    }
+                    text += "\n";
                     text += "ASTRA_SCHEMA_VERSION = " + std::to_string(kTypeRegistrySchemaVersion) + "\n\n";
                     // One document per type, rendered once: the registry file on disk and the
                     // string this module carries are the same text (see type_schema_hash()).
                     std::map<std::string, std::string> documents;
-                    for (const TypeModel& type : model.types)
+                    for (const TypeModel* type : described)
                     {
-                        if (type.owner >= model.inputs.size())
+                        // A type this run declares is filed under the input that owns it; one it
+                        // only pulls in through #include names the file that declares it, so the
+                        // document is the byte identical one the owning package generates.
+                        if (type->declared_in_input && type->owner >= model.inputs.size())
                         {
-                            *error = "the type '" + type.full_name + "' has no owning .idl in this run";
+                            *error = "the type '" + type->full_name + "' has no owning .idl in this run";
                             return std::string();
                         }
-                        documents.emplace(type.full_name,
-                                          render_type_document(type, base_name_of(model.inputs[type.owner])));
+                        const std::string& origin =
+                            type->declared_in_input ? model.inputs[type->owner] : type->declared_in;
+                        documents.emplace(type->full_name, render_type_document(*type, base_name_of(origin)));
                     }
                     text += "#: The per type registry document of every type of this module, verbatim.\n";
                     text += "ASTRA_SCHEMA_DOCS = {\n";
-                    for (const TypeModel& type : model.types)
+                    for (const TypeModel* type : described)
                     {
-                        text += "    " + python_string(type.full_name) + ": " + python_string(documents[type.full_name]) +
-                            ",\n";
+                        text += "    " + python_string(type->full_name) + ": " +
+                            python_string(documents[type->full_name]) + ",\n";
                     }
                     text += "}\n\n";
                     text += "#: type name -> its schema document, parsed once at import.\n";
@@ -495,6 +584,10 @@ namespace astra
                     {
                         text += "    " + python_string(type->full_name) + ": " + leaf_name_of(type->full_name) + ",\n";
                     }
+                    for (const std::string& name : imports.names)
+                    {
+                        text += "    " + python_string(name) + ": " + leaf_name_of(name) + ",\n";
+                    }
                     text += "}\n";
                     return text;
                 }
@@ -509,27 +602,138 @@ namespace astra
                     *error = "the Python module name '" + module_name + "' is not a Python identifier";
                     return false;
                 }
-                // Two types cannot share one class name inside one module.
-                std::map<std::string, std::string> leaves;
+                // The types this run declares, i.e. the ones this module defines a class for. A
+                // type the run only pulled in through #include belongs to the package that
+                // declares it, and this module imports that class instead of defining a second
+                // one -- the same boundary docs/09-type-registry.md section 2 draws for the
+                // registry projection.
+                std::vector<const TypeModel*> declared;
+                std::map<std::string, const TypeModel*> declared_by_name;
                 for (const TypeModel& type : model.types)
                 {
-                    const std::string leaf = leaf_name_of(type.full_name);
-                    const auto inserted = leaves.emplace(leaf, type.full_name);
-                    if (!inserted.second)
+                    if (!type.declared_in_input)
                     {
-                        *error = "the types '" + inserted.first->second + "' and '" + type.full_name +
-                            "' both map to the Python class name '" + leaf + "'; generate them into separate modules";
+                        continue;
+                    }
+                    declared.push_back(&type);
+                    declared_by_name.emplace(type.full_name, &type);
+                }
+
+                // The classes the members of those types name and this run does not declare:
+                // the packages this module imports from (docs/design/astra_rclpy.md section 5).
+                std::map<std::string, std::string> imported;
+                std::map<std::string, std::set<std::string>> import_names;
+                for (const TypeModel* type : declared)
+                {
+                    for (const FieldModel& field : type->fields)
+                    {
+                        const std::string reference = referenced_type_of(field);
+                        if (reference.empty() || declared_by_name.count(reference) != 0)
+                        {
+                            continue;
+                        }
+                        const std::string module = module_name_of(reference);
+                        if (module.empty())
+                        {
+                            *error = "the type '" + reference + "', named by '" + type->full_name +
+                                "', carries no package component, so this module cannot import it";
+                            return false;
+                        }
+                        imported.emplace(reference, module);
+                        import_names[module].insert(leaf_name_of(reference));
+                    }
+                }
+
+                // One class name, one meaning: a member is written by the class name of its type,
+                // so a class imported from another package cannot share that name with a class
+                // this module declares or with a class of a third package.
+                std::map<std::string, std::string> leaves;
+                for (const auto& entry : declared_by_name)
+                {
+                    if (!claim_class_name(entry.first, &leaves, error))
+                    {
                         return false;
                     }
                 }
+                for (const auto& entry : imported)
+                {
+                    if (!claim_class_name(entry.first, &leaves, error))
+                    {
+                        return false;
+                    }
+                }
+
+                PythonImports imports;
+                imports.names.reserve(imported.size());
+                for (const auto& entry : imported)
+                {
+                    imports.names.push_back(entry.first);
+                }
+                for (const auto& entry : import_names)
+                {
+                    imports.by_module.emplace(entry.first,
+                                              std::vector<std::string>(entry.second.begin(), entry.second.end()));
+                }
+
+                // The schema documents this module carries: the closure of the references of
+                // the types it declares. It has to be the closure and not just the direct ones,
+                // because the codec resolves a nested schema through the module of the message
+                // the caller encodes (astra_rclpy.message.schema_of reads the module of the
+                // class first), so a member three levels down asks this module for its document
+                // as well.
+                std::map<std::string, const TypeModel*> by_name;
+                for (const TypeModel& type : model.types)
+                {
+                    by_name.emplace(type.full_name, &type);
+                }
+                std::set<std::string> reachable;
+                std::vector<std::string> pending;
+                for (const TypeModel* type : declared)
+                {
+                    pending.push_back(type->full_name);
+                }
+                while (!pending.empty())
+                {
+                    const std::string name = pending.back();
+                    pending.pop_back();
+                    if (!reachable.insert(name).second)
+                    {
+                        continue;
+                    }
+                    const auto found = by_name.find(name);
+                    if (found == by_name.end())
+                    {
+                        *error = "the type '" + name + "' is referenced by this module but is not part of the run";
+                        return false;
+                    }
+                    for (const FieldModel& field : found->second->fields)
+                    {
+                        const std::string reference = referenced_type_of(field);
+                        if (!reference.empty() && reachable.count(reference) == 0)
+                        {
+                            pending.push_back(reference);
+                        }
+                    }
+                }
+                // In the order the inputs were read, so the document list of a module does not
+                // depend on the order its members happen to be visited in.
+                std::vector<const TypeModel*> described;
+                for (const TypeModel& type : model.types)
+                {
+                    if (reachable.count(type.full_name) != 0)
+                    {
+                        described.push_back(&type);
+                    }
+                }
+
                 std::vector<const TypeModel*> ordered;
-                if (!order_types(model, &ordered, error))
+                if (!order_types(declared, &ordered, error))
                 {
                     return false;
                 }
                 RenderedIdlFile file;
                 file.file_name = module_name + ".py";
-                file.text = render_module(model, ordered, error);
+                file.text = render_module(model, ordered, described, imports, error);
                 if (!error->empty())
                 {
                     return false;

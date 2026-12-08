@@ -45,11 +45,25 @@ namespace astra
             /// own type verbatim plus __astra_type_name__, so there is no second type model
             /// (the requirement of docs/design/astra_rclpy.md §5).
             ///
-            /// @p module_name is the file stem and must be a Python identifier; a type whose
-            /// leaf name collides with another type of the run is an error, because two
-            /// Python classes cannot share one name in one module.
+            /// The module defines one class per type the run *declares*, i.e. per type whose
+            /// .idl is one of FrontendResult::inputs. A type the run only reached through
+            /// #include belongs to the message package that declares it, and the module
+            /// imports that class instead of defining a second one:
             ///
-            /// Rejected with a locatable @p error: a leaf name collision, a by-value
+            ///     from builtin_interfaces.msg import Time
+            ///
+            /// so "pkg::msg::Type" arrives as the class Type of the module pkg.msg, the
+            /// layout of a message package on PYTHONPATH (<pkg>/msg/__init__.py). Only the
+            /// names its members actually spell are imported, the lines are sorted by module
+            /// and class name, and a nested member is then the class of its own module rather
+            /// than a copy (docs/design/astra_rclpy.md §5). Two types whose leaf names
+            /// collide -- whichever package declares them -- are refused, because one module
+            /// binds one name per class.
+            ///
+            /// @p module_name is the file stem and must be a Python identifier; it is
+            /// "__init__" when the output directory is the msg/ directory of a package.
+            ///
+            /// Rejected with a locatable @p error: a class name collision, a by-value
             /// recursive member and a @p module_name that is not a Python identifier. An
             /// @mutable type is generated like any other -- the codec is what refuses to
             /// encode or decode it (docs/08-type-model.md §5), so the module still names it.

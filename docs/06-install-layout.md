@@ -232,3 +232,39 @@ eval "$(register-python-argcomplete astra)"
 就能拿到整个嵌套类型的闭包——上游包的生成头由 `Depends` 带进同一棵前缀
 （`docs/05-packaging.md` §3）。
 
+### 6.1 消息包的 Python 接口
+
+同一个生成器调用还写一份 Python 投影，布局与 ROS 2 的 Python 消息包同形，和 `astra_rclpy` 待在
+同一个被 `setup.sh` 放进 `PYTHONPATH` 的目录里（第 5 节，`/${prefix}/share/astra/python`）：
+
+    <prefix>/share/astra/python/
+    ├── astra_rclpy/                        # Python 客户端
+    ├── astra_tools/                        # CLI 的 Python 部分
+    ├── builtin_interfaces/
+    │   ├── __init__.py                     # 空，有它才能 import
+    │   └── msg/__init__.py                 # 2 个类
+    ├── std_msgs/msg/__init__.py            # 30 个
+    ├── geometry_msgs/msg/__init__.py       # 33 个
+    ├── sensor_msgs/msg/__init__.py         # 27 个
+    ├── nav_msgs/msg/__init__.py            # 8 个
+    ├── stereo_msgs/msg/__init__.py         # 1 个
+    ├── trajectory_msgs/msg/__init__.py     # 4 个
+    ├── visualization_msgs/msg/__init__.py  # 12 个
+    ├── shape_msgs/msg/__init__.py          # 4 个
+    └── diagnostic_msgs/msg/__init__.py     # 3 个
+
+```bash
+$ source /opt/astra/setup.bash
+$ python3 -c "from std_msgs.msg import Header; print(Header.__name__)"
+Header
+```
+
+- 目录名就是 IDL 包名，文件归**声明类型的那个包**：`share/astra/python/<pkg>/` 与
+  `types/<pkg>/`、`include/<pkg>/msg/` 一一对应，装在同一个 .deb 里
+  （`docs/05-packaging.md` §3）。
+- 类名照抄 IDL/C++（`Header`，不转 snake_case）；成员引用别的包的类型时，生成器写
+  `from builtin_interfaces.msg import Time`，嵌套成员拿到的是那个包里的类而不是副本
+  （`docs/design/astra_rclpy.md` §5.5）。
+- 只有装了对应的 .deb 才有对应目录：没装 `astra-geometry-msgs` 时
+  `from geometry_msgs.msg import Point` 就是一个普通的 `ImportError`。
+

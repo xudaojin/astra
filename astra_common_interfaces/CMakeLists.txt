@@ -15,9 +15,14 @@
 #   diagnostic_msgs/msg/*.idl       3 messages   -> astra-diagnostic-msgs.deb
 #
 # Everything the catalogue ships is generated: the C++ structs, the schema tables, the
-# XCDR1 type support bridge, the dds_topic_descriptor_t of every type and the type
-# registry (docs/07-idl-first-roadmap.md, docs/09-type-registry.md). This module adds no
-# hand written codec and no hand written type.
+# XCDR1 type support bridge, the dds_topic_descriptor_t of every type, the type registry and
+# the Python message classes (docs/07-idl-first-roadmap.md, docs/09-type-registry.md,
+# docs/design/astra_rclpy.md section 5). This module adds no hand written codec and no hand
+# written type.
+#
+# Python: each package also installs share/astra/python/<package>/, so a user of the
+# Python client writes "from std_msgs.msg import Header" exactly as with ROS 2
+# (docs/06-install-layout.md section 6.1, docs/design/astra_common_interfaces.md section 5.1).
 #
 # Why the packages are created here instead of through astra_add_module(): that helper
 # installs one target's library and include/ directory under one COMPONENT, i.e. one .deb
@@ -110,7 +115,14 @@ function(astra_common_interfaces_package)
         # this package writes in its own source (docs/08-type-model.md).
         INSTALL_HEADERS ${ARG_PACKAGE}/msg
         HEADER_COMPONENT astra_${ARG_PACKAGE}
-        TYPE_SUPPORT_BRIDGE)
+        TYPE_SUPPORT_BRIDGE
+        # The Python interface of this package (docs/design/astra_rclpy.md section 5):
+        # share/astra/python/<package>/msg/__init__.py, one class per message, written by
+        # the same generator run as the C++ types. A type this package only imports is not
+        # generated again -- the module takes that class from the module of the package
+        # that declares it -- and the files ship in this package's .deb, never in astra-idl.
+        PYTHON_PACKAGE ${ARG_PACKAGE}
+        PYTHON_COMPONENT astra_${ARG_PACKAGE})
 
     # idlc writes one flat pair per input .idl (dds/<stem>.{c,h}), but the #include it emits
     # keeps the spelling of the .idl: std_msgs/msg/Header.idl becomes an #include of

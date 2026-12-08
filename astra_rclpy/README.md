@@ -44,6 +44,17 @@ idl_msgs_gen -o /tmp/chatter -I examples/python --python-out /tmp/chatter/py \
 PYTHONPATH=/tmp/chatter/py python3 examples/python/talker.py --count 3
 ```
 
+随栈安装的消息包（`astra-*-msgs`）已经是这种形态：`share/astra/python/<pkg>/msg/__init__.py`，
+所以装好的前缀里不用先生成，直接写上游的 import：
+
+```bash
+source /opt/astra/setup.bash
+python3 -c "from std_msgs.msg import Header; from nav_msgs.msg import Odometry; print(Header.__name__)"
+```
+
+跨包引用由生成器写成 `from builtin_interfaces.msg import Time` 这样的 import，拿到的就是那个包里的类，
+不是副本（`docs/design/astra_rclpy.md` §5.5）。
+
 ## 测试
 
 ```bash

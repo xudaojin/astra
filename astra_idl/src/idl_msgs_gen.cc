@@ -40,7 +40,8 @@ namespace
                      "  --python-out <dir>     also write the Python message classes of docs/design/\n"
                      "                         astra_rclpy.md: one module, one class per type\n"
                      "  --python-module <name> module (and file) name of that projection; default: the stem of\n"
-                     "                         the first .idl\n");
+                     "                         the first .idl. '__init__' turns the output directory into a\n"
+                     "                         Python package directory (share/astra/python/<pkg>/msg/__init__.py)\n");
     }
 
 } // namespace

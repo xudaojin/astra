@@ -53,7 +53,7 @@ cmake --build build -j
 **一个目录可以出多个包**：`astra_common_interfaces` 一个目录里是 ROS 2 `common_interfaces` 的
 十个消息包，各自有自己的 install COMPONENT，于是各自成一个 `.deb`（包名由 COMPONENT 推出）：
 
-| COMPONENT | .deb | 内容（类型数 + 注册表 + 生成头） |
+| COMPONENT | .deb | 内容（类型数 + 注册表 + 生成头 + Python 类） |
 |---|---|---|
 | `astra_builtin_interfaces` | astra-builtin-interfaces | 2 个类型 + `share/astra/types/builtin_interfaces/` + `include/builtin_interfaces/msg/` |
 | `astra_std_msgs` | astra-std-msgs | 30 个类型 + `share/astra/types/std_msgs/` + `include/std_msgs/msg/` |
@@ -65,6 +65,12 @@ cmake --build build -j
 | `astra_visualization_msgs` | astra-visualization-msgs | 12 个类型 + `share/astra/types/visualization_msgs/` + `include/visualization_msgs/msg/` |
 | `astra_shape_msgs` | astra-shape-msgs | 4 个类型 + `share/astra/types/shape_msgs/` + `include/shape_msgs/msg/` |
 | `astra_diagnostic_msgs` | astra-diagnostic-msgs | 3 个类型 + `share/astra/types/diagnostic_msgs/` + `include/diagnostic_msgs/msg/` |
+
+除上表的类型、注册表与生成头之外，每个消息包的 .deb 还带一份 Python 投影
+`share/astra/python/<package>/msg/__init__.py`（`__init__.py` 在包目录下，两个文件都在同一个
+COMPONENT 里，脚本不需要为它加规则，见 `docs/06-install-layout.md` §6.1）。它只含本包**声明**的类型的
+类，引用的上游类型由 Python 的 `from <upstream>.msg import …` 拿到，所以 Python 侧的 import 关系与
+下面第 4 节的 `Depends` 是同一张图，不需要新增依赖条目。
 
 目录与 COMPONENT 的对应写在 `packaging/build_debs.py` 的 `MODULE_COMPONENTS` 里；
 别的模块不登记，就是一个目录一个 COMPONENT（`astra_add_module` 建的那个）。
