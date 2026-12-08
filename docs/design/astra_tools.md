@@ -152,16 +152,16 @@ average rate: 9.982
 
 （实测：10 Hz 的发布端，`astra topic hz /track_decision_to_planner --count 3 --interval-ms 1000`。）
 
-多 topic：**每个 block 都重复表头 + `=` 分隔线**，block 之间空一行，列宽固定（topic 列 26 字符，
-名字更长时整列变宽、表头的数字列一起右移，§4.1）：
+多 topic：**每个 block 都重复表头 + `=` 分隔线**，block 之间空一行，列宽随名字走
+（`W = max(26, 最长 topic 名 + 3)`：名字不会贴到 `rate` 列上，短名字时也不至于挤成一列数字，§4.1）：
 
 ```text
-          topic               rate   min_delta   max_delta    std_dev    window
+         topic                 rate   min_delta   max_delta    std_dev    window
 ===============================================================================
 /track_decision_to_planner   9.987   0.0984      0.1018      0.0010139   8     
 /track_decision_to_control   9.986   0.0993      0.1009      0.0005095   7     
 
-          topic               rate   min_delta   max_delta    std_dev    window
+         topic                 rate   min_delta   max_delta    std_dev    window
 ===============================================================================
 /track_decision_to_planner   9.985   0.0983      0.1018      0.0009275   18    
 /track_decision_to_control   9.985   0.0988      0.1018      0.0007607   17    
@@ -181,7 +181,9 @@ average rate: 9.982
 | （只在 `--json` 里）`min_rate_hz` / `max_rate_hz` | `1/max(interval)` / `1/min(interval)`：窗口里最慢/最快那一帧的速率 |
 
 一句话：**表里给"多久来一帧"，JSON 两族都给**——人眼看间隔，脚本要速率不必自己取倒数（§4.2）。
-窗口里还没有间隔（只收到一帧）时这几个数字如实报 `0.000` / `0.0000` / `0.0000000` / `0`，不是猜的。
+窗口里还没有间隔（只收到一帧）时这几个数字如实报 `0.0`（`window` 报 `0`），不是猜的：多 topic
+的表格四舍五入到该列位数后按最短表示打印（`0.03531` 照打、`0.105` 不是 `0.10500`，§4.1），
+单 topic 的两行仍是固定位数。
 
 **`Ctrl-C` 先打最后一组再退**：SIGINT 只置一个标志（`_StopRequest`，§3.4），循环从自己的出口离开；
 被打断的那一刻正在测的窗口**照样打成一个完整 block**，然后退码 0。所以 `^C` 之后总还有一组数字：
@@ -235,7 +237,7 @@ $ echo $?
 | --- | --- |
 | `rate_hz` | `1/mean(interval)`，等价于 `间隔数 / 窗口覆盖的时长`（表里的 `rate`） |
 | `min_rate_hz` / `max_rate_hz` | `1/max(interval)` / `1/min(interval)`（窗口里最慢/最快的那一帧）；**表里不出现**，只走 JSON |
-| `mean_interval_ms` / `min_interval_ms` / `max_interval_ms` | 窗口内间隔的均值 / 最小 / 最大（**毫秒**，JSON；表里换成秒的 4 位小数） |
+| `mean_interval_ms` / `min_interval_ms` / `max_interval_ms` | 窗口内间隔的均值 / 最小 / 最大（**毫秒**，JSON；表里换成秒、最多 5 位小数并去零） |
 | `std_dev_s` | 窗口内间隔的总体标准差（**秒**；表里的 `std_dev` 就是它） |
 | `samples`（表里的 `window` 列） | **窗口里的间隔数**，= 消息数 − 1；上限就是 `--window` |
 
@@ -705,24 +707,41 @@ note: null
 多 topic 是表格，**每个 block 重复表头 + `=` 分隔线**，block 之间空一行，行尾的补白保留（标记接在补白之后）：
 
 ```text
-          topic               rate   min_delta   max_delta    std_dev    window
-===============================================================================
-/astra_tools/codec           9.963   0.0993      0.1015      0.0007184   8     
-/astra_tools/silent          0.000   0.0000      0.0000      0.0000000   0       no new message
+      topic                 rate   min_delta   max_delta    std_dev    window
+============================================================================
+/astra_tools/codec        9.963   0.0993      0.1015      0.0007184   8     
+/astra_tools/silent       0.0     0.0         0.0         0.0         0       no new message
 ```
 
-| 列 | 宽度 / 对齐 | 小数位 |
+**列宽由名字决定**：`W = max(26, 最长 topic 名长度 + 3)`——`+3` 是名字与 `rate` 列之间的空隙，
+`26` 是下限，短名字时表格不至于缩成一列数字。数据行是 `"%-Ws%-8s%-12s%-12s%-12s%-6s"`，
+字段起点为 `0 / W / W+8 / W+20 / W+32 / W+44`，行长 `W+50`（上面那段 W=26，行长 76）。
+
+**分隔线的 `=` 个数等于行长**（`W+50`）。表头不是同一张格式串：它的每一格压在对应列上，起点为
+`topic: W-20`、`rate: W+2`、`min_delta: W+9`、`max_delta: W+21`、`std_dev: W+34`、
+`window: W+45`，行长 `W+51`——所以**表头比数据行和分隔线长 1 个字符**（`window` 那一格越过
+分隔线右边一格）。这是从参考输出里量出来的形状，不是挑的。
+
+（参考样例有两段：26 字符的名字（W=29、行长 79）与 31 字符的名字（W=34、行长 84）。两段的**数据行与分隔线**
+同一套公式逐字节吻合；**表头以 W=34 那段为准**——W=29 那段的表头是"列宽跟随名字"之前的固定表头，比这条
+公式整体窄 1 列（`topic` 偏右 1 列、其余偏左 1 列，行长 79 而不是 80），与一段真实的旧输出一致，不硬凑。）
+
+| 列 | 宽度 / 对齐 | 四舍五入位数 |
 | --- | --- | --- |
-| `topic` | 26 字符左对齐；名字更长时这一列变宽，表头的数字列一起右移，分隔线跟着变长 | — |
-| `rate` | 8 字符右对齐 | 3 |
-| `min_delta` / `max_delta` | 各 12 字符左对齐 | 4 |
+| `topic` | `W` 字符左对齐（`W = max(26, 最长名 + 3)`）；名字更长时整列变宽，表头与分隔线跟着变 | — |
+| `rate` | 8 字符左对齐 | 3 |
+| `min_delta` / `max_delta` | 各 12 字符左对齐 | 5 |
 | `std_dev` | 12 字符左对齐 | 7 |
 | `window` | 6 字符左对齐（行尾补白保留） | 整数 |
 
+这五列都是**先四舍五入到该列的位数，再按最短表示打印**（`str(round(value, n))`），不是固定小数位：
+`30.0`、`9.738`、`0.0318`、`0.03531`（5 位照打）、`0.105`（不是 `0.10500`）、`0.0004216`。
+四舍五入让两次运行的同一列可比，去零让一列不声称它没有的精度。
+
 `window` 列之后接 `  ` + 说明（`no new message`、`no new message (waiting for … to appear)`、
 `stream resumed after …`、`warming up`），列不动。表里的 `min_delta`/`max_delta`/`std_dev` 都是**到达间隔的秒数**
-（不是速率，§2.1.1）。单 topic 形态：`average rate` 3 位、`min`/`max` 3 位 + `s`、`std dev` 5 位 + `s`、
-`window` 整数，第二行以 `\t` 开头。
+（不是速率，§2.1.1）。单 topic 形态不变：`average rate` 3 位、`min`/`max` 3 位 + `s`、
+`std dev` 5 位 + `s`、`window` 整数（固定位数，不去零），第二行以 `\t` 开头。
 
 ### 4.2 JSON
 

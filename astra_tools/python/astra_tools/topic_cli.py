@@ -695,23 +695,38 @@ _HZ_SUBSCRIBED = "subscribed to [%s]"
 _HZ_RATE_LINE = "average rate: %.3f"
 _HZ_DELTA_LINE = "\tmin: %.3fs max: %.3fs std dev: %.5fs window: %d"
 
-#: The table of several topics: the header, written for a topic column of
-#: _HZ_TABLE_TOPIC_WIDTH and shifted for a longer name by _hz_table_header, the rule
-#: under it (as wide as the header) and one row per topic; the blank line between two
-#: blocks is written with the block that starts. The columns are the header's own: the
-#: topic, the rate, then min_delta, max_delta and std_dev -- arrival intervals in
+#: The table of several topics: the header, the rule under it and one row per topic; the
+#: blank line between two blocks is written with the block that starts. The columns are
+#: the topic, the rate, then min_delta, max_delta and std_dev -- arrival intervals in
 #: seconds, not rates -- and the window count, how many intervals the window holds.
 #: A row is not stripped: the window column's padding is what keeps the note of a row
 #: out of its numbers.
-_HZ_TABLE_HEADER = ("          topic               rate   min_delta   max_delta"
-                    "    std_dev    window")
-_HZ_ROW_FORMAT = "%-*s%8.3f   %-12.4f%-12.4f%-12.7f%-6d"
-
-#: The width of the topic column _HZ_TABLE_HEADER was written for, and where its numeric
-#: cells start: a wider column is inserted there, so "topic" keeps its place and the
-#: numbers of the header stay over the columns of the rows.
+#:
+#: The topic column is the longest name plus _HZ_TABLE_TOPIC_GAP, so no name touches the
+#: rate column, and never narrower than _HZ_TABLE_TOPIC_WIDTH. The five numeric columns
+#: are fixed, so a row is exactly topic_width + _HZ_ROW_TAIL characters and the rule is
+#: that many "="; the header is one character longer than the rows it heads, its last cell
+#: reaching one past the rule -- a measured shape, not a chosen one (section 4.1).
 _HZ_TABLE_TOPIC_WIDTH = 26
-_HZ_TABLE_HEADER_SPLIT = 15
+_HZ_TABLE_TOPIC_GAP = 3
+_HZ_ROW_TAIL = 8 + 12 + 12 + 12 + 6
+_HZ_ROW_FORMAT = "%-*s%-8s%-12s%-12s%-12s%-6s"
+
+#: Where the header's cells start, as an offset from the end of the topic column; the
+#: header is no format string of its own -- its cells sit over the columns instead of
+#: filling them -- so the placement is written down as the offsets the reference table
+#: measures, and _hz_table_header only pads up to them.
+_HZ_TABLE_HEADER_CELLS = (("topic", -20), ("rate", 2), ("min_delta", 9),
+                          ("max_delta", 21), ("std_dev", 34), ("window", 45))
+
+#: The digits each numeric column is rounded to before it is printed as short as it goes
+#: (section 4.1): a rate of 30.0 prints as "30.0", a longest interval of 0.03531 keeps its
+#: five digits, and one of 0.105 prints as "0.105" rather than "0.10500". Rounding to a
+#: fixed number of digits is what makes two runs comparable; dropping the zeros is what
+#: keeps a column from claiming digits the measurement does not have.
+_HZ_RATE_DIGITS = 3
+_HZ_DELTA_DIGITS = 5
+_HZ_STD_DEV_DIGITS = 7
 
 #: A row without a single new sample is a status, not a failure (section 2.1.1): the
 #: window keeps what it holds and the row says why the numbers did not move.
@@ -1031,25 +1046,32 @@ def _measure(entry, options):
 
 
 def _hz_topic_width(entries):
-    """The topic column's width: the longest name, and never less than the header's."""
-    return max([_HZ_TABLE_TOPIC_WIDTH] + [len(entry.name) for entry in entries])
+    """The topic column's width: the longest name plus a gap, and never less than the floor."""
+    return max([_HZ_TABLE_TOPIC_WIDTH]
+               + [len(entry.name) + _HZ_TABLE_TOPIC_GAP for entry in entries])
 
 
 def _hz_table_header(topic_width):
-    """The header line of one block, its numeric cells over the columns of the rows."""
-    widened = topic_width - _HZ_TABLE_TOPIC_WIDTH
-    if widened <= 0:
-        return _HZ_TABLE_HEADER
-    return (_HZ_TABLE_HEADER[:_HZ_TABLE_HEADER_SPLIT] + " " * widened
-            + _HZ_TABLE_HEADER[_HZ_TABLE_HEADER_SPLIT:])
+    """The header line of one block, its cells over the columns of the rows."""
+    text = ""
+    for cell, offset in _HZ_TABLE_HEADER_CELLS:
+        text += " " * (topic_width + offset - len(text)) + cell
+    return text
+
+
+def _hz_number(value, digits):
+    """One numeric cell: the value rounded to @p digits, printed as short as it goes."""
+    return str(round(value, digits))
 
 
 def _hz_row_text(row, topic_width):
     """One row of the table: the topic and its five numbers, without a newline."""
-    return _HZ_ROW_FORMAT % (topic_width, row["topic"], row["rate_hz"],
-                             row["min_interval_ms"] / 1e3,
-                             row["max_interval_ms"] / 1e3, row["std_dev_s"],
-                             row["samples"])
+    return _HZ_ROW_FORMAT % (topic_width, row["topic"],
+                             _hz_number(row["rate_hz"], _HZ_RATE_DIGITS),
+                             _hz_number(row["min_interval_ms"] / 1e3, _HZ_DELTA_DIGITS),
+                             _hz_number(row["max_interval_ms"] / 1e3, _HZ_DELTA_DIGITS),
+                             _hz_number(row["std_dev_s"], _HZ_STD_DEV_DIGITS),
+                             str(row["samples"]))
 
 
 def _hz_note_text(entry, row, note):
@@ -1097,7 +1119,7 @@ def _hz_table_text(entries, measured, topic_width, separated):
     stream never ends on a blank line.
     """
     header = _hz_table_header(topic_width)
-    lines = [header, "=" * len(header)]
+    lines = [header, "=" * (topic_width + _HZ_ROW_TAIL)]
     for entry, (row, note) in zip(entries, measured):
         text = _hz_row_text(row, topic_width)
         note = _hz_note_text(entry, row, note)

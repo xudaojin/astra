@@ -73,63 +73,96 @@ def _measured(intervals, window=10000):
 class HzTableCase(unittest.TestCase):
     """The table of several topics: its columns, its digits and its repeated header."""
 
-    #: Two blocks of the same two 10 Hz topics, character for character: the topic
-    #: column is 26 wide, the rate carries 3 digits, min_delta and max_delta 4, std_dev 7
-    #: and the window is an integer; every row ends with the padding of the window column,
-    #: and one blank line separates the blocks. The one cell that differs from the
-    #: reference paste is the interval that ended in a zero: 4 fixed digits print it as
-    #: 0.1030, not as 0.103.
-    TWO_BLOCKS = (
-        "          topic               rate   min_delta   max_delta    std_dev    window\n"
-        "===============================================================================\n"
-        "/track_decision_to_planner   9.788   0.1014      0.1029      0.0004691   10    \n"
-        "/track_decision_to_control   9.789   0.1013      0.1032      0.0005854   10    \n"
-        "\n"
-        "          topic               rate   min_delta   max_delta    std_dev    window\n"
-        "===============================================================================\n"
-        "/track_decision_to_planner   9.784   0.1014      0.1030      0.0004529   20    \n"
-        "/track_decision_to_control   9.784   0.1013      0.1032      0.0005361   20    \n")
+    #: The reference table of a 31 character topic, character for character: the topic
+    #: column is the longest name plus three (34), the rate carries 3 digits, min_delta
+    #: and max_delta 5, std_dev 7 and the window is an integer. Every number is rounded
+    #: and then printed as short as it goes, so the longest interval of the first row keeps
+    #: its fifth digit ("0.03531") while the second row's prints as "0.105" and not as
+    #: "0.10500"; every row ends with the padding of the window column. The rule is as long
+    #: as a row (84) and the header one character longer (85), which is what the reference
+    #: paste measures: its last cell reaches one past the rule.
+    SAMPLE_B = (
+        "              topic                 rate   min_delta   max_delta    std_dev    window\n"
+        "====================================================================================\n"
+        "/track_ctrl                       30.0    0.0318      0.03531     0.0004216   90    \n"
+        "/track_decision_to_compute_path   9.738   0.1013      0.105       0.0008932   90    \n")
 
-    def testTwoTopicsPrintTheReferenceTable(self):
-        """Two topics, two blocks: every character of the reference output."""
+    #: The reference table of two 26 character topics (W = 29), rows and rule only: the
+    #: same columns one column narrower. It is the paste this repository already carried
+    #: (a measured run of two 10 Hz topics) rather than a fresh quotation of the reference
+    #: session, so it pins the shape and not the provenance. Its header is the fixed one
+    #: the table carried before the column followed the names -- 79 characters against the
+    #: 80 this width gets, "topic" one column further right and the five numeric cells one
+    #: further left -- so comparing it byte for byte would pin the old paste instead of the
+    #: rule. The header of this width is pinned by the offsets of
+    #: testTheHeaderSitsOverTheColumnsOfTheRows and, byte for byte, by SAMPLE_B's.
+    SAMPLE_A = (
+        "===============================================================================\n"
+        "/track_decision_to_planner   9.987   0.0984      0.1018      0.0010139   8     \n"
+        "/track_decision_to_control   9.986   0.0993      0.1009      0.0005095   7     \n")
+
+    def testTheReferenceTableOfTheWideTopicsIsByteForByte(self):
+        """Two topics of 31 and 11 characters: every character of the reference output."""
+        entries = [_Entry("/track_ctrl"), _Entry("/track_decision_to_compute_path")]
+        width = topic_cli._hz_topic_width(entries)
+        self.assertEqual(width, 34)
+        # The window's longest interval is 0.03531 s: the column keeps all 5 digits, while
+        # 0.105 (a whole value) keeps its 3 characters -- the digits are a ceiling.
+        measured = [(_record("/track_ctrl", 30.0, 0.0318, 0.03531, 0.0004216, 90), None),
+                    (_record("/track_decision_to_compute_path", 9.738, 0.1013, 0.105,
+                             0.0008932, 90), None)]
+        self.assertEqual(topic_cli._hz_table_text(entries, measured, width, separated=False),
+                         self.SAMPLE_B)
+
+    def testTheReferenceTableOfTheNarrowTopicsIsByteForByte(self):
+        """Two topics of 26 characters: the same columns, W = 29, one short of the wide."""
         entries = [_Entry("/track_decision_to_planner"),
                    _Entry("/track_decision_to_control")]
         width = topic_cli._hz_topic_width(entries)
-        first = [(_record("/track_decision_to_planner", 9.788, 0.1014, 0.1029,
-                          0.0004691, 10), None),
-                 (_record("/track_decision_to_control", 9.789, 0.1013, 0.1032,
-                          0.0005854, 10), None)]
-        second = [(_record("/track_decision_to_planner", 9.784, 0.1014, 0.1030,
-                           0.0004529, 20), None),
-                  (_record("/track_decision_to_control", 9.784, 0.1013, 0.1032,
-                           0.0005361, 20), None)]
-        text = topic_cli._hz_table_text(entries, first, width, separated=False)
-        text += topic_cli._hz_table_text(entries, second, width, separated=True)
-        self.assertEqual(text, self.TWO_BLOCKS)
+        self.assertEqual(width, 29)
+        measured = [(_record("/track_decision_to_planner", 9.987, 0.0984, 0.1018,
+                             0.0010139, 8), None),
+                    (_record("/track_decision_to_control", 9.986, 0.0993, 0.1009,
+                             0.0005095, 7), None)]
+        text = topic_cli._hz_table_text(entries, measured, width, separated=False)
+        self.assertEqual("\n".join(text.splitlines()[1:]) + "\n", self.SAMPLE_A)
+
+    def testTheTopicColumnFollowsTheNamesAndHasAFloor(self):
+        """W is the longest name plus three, and 26 for names shorter than the floor."""
+        for name in ("/a", "/nine_chars"):
+            self.assertEqual(topic_cli._hz_topic_width([_Entry(name)]),
+                             topic_cli._HZ_TABLE_TOPIC_WIDTH)
+        short = topic_cli._hz_topic_width([_Entry("/short"), _Entry("/longer_name")])
+        self.assertEqual(short, topic_cli._HZ_TABLE_TOPIC_WIDTH)
+        # One character past the floor: the gaps are what the names get, not the floor.
+        name = "/" + "x" * (topic_cli._HZ_TABLE_TOPIC_WIDTH - 1)
+        self.assertEqual(topic_cli._hz_topic_width([_Entry(name)]),
+                         len(name) + topic_cli._HZ_TABLE_TOPIC_GAP)
+        row = topic_cli._hz_row_text(_record(name, 1.0, 1.0, 1.0, 0.0, 1), len(name) + 3)
+        self.assertEqual(row.index("1.0"), len(name) + topic_cli._HZ_TABLE_TOPIC_GAP)
 
     def testTheHeaderSitsOverTheColumnsOfTheRows(self):
-        """A wider topic column shifts the numbers and the header's numeric cells with it."""
+        """A wider topic column shifts the numbers and the header's cells with it."""
         entries = [_Entry("/astra/adapter/vehicle_state_of_the_whole_world"),
                    _Entry("/astra/adapter/vehicle_state_of_the_whole_world_too")]
         width = topic_cli._hz_topic_width(entries)
-        self.assertEqual(width, max(len(entry.name) for entry in entries))
-        self.assertGreater(width, topic_cli._HZ_TABLE_TOPIC_WIDTH)
+        self.assertEqual(width, len(entries[1].name) + topic_cli._HZ_TABLE_TOPIC_GAP)
         header = topic_cli._hz_table_header(width)
         row = topic_cli._hz_row_text(_record(entries[0].name, 9.788, 0.1014, 0.1029,
                                              0.0004691, 10), width)
-        # The rule under the header covers the row exactly, and every numeric cell of the
-        # header ends (rate) or starts (the three columns after it) where its column does:
-        # the rate column is 3 behind the topic column's end, then three spaces, then the
-        # 12 wide interval columns.
-        self.assertEqual(len(header), len(row))
-        self.assertEqual(header.index("rate") + len("rate"),
-                         row.index("9.788") + len("9.788"))
-        for cell, column in (("min_delta", width + 11), ("max_delta", width + 23),
-                             ("window", width + 47)):
-            self.assertEqual(header.index(cell), column)
-        self.assertEqual(row.index("0.1014"), width + 11)
-        self.assertEqual(row.index("0.1029"), width + 23)
-        self.assertEqual(row.rindex("10"), width + 47)
+        # The header is one character longer than a row and than the rule under it, and
+        # its cells start where the reference table puts them: "topic" 20 characters
+        # before the end of the topic column, then the six cells over their columns.
+        self.assertEqual(len(row), width + topic_cli._HZ_ROW_TAIL)
+        self.assertEqual(len(header), len(row) + 1)
+        for cell, offset in (("topic", -20), ("rate", 2), ("min_delta", 9),
+                             ("max_delta", 21), ("std_dev", 34), ("window", 45)):
+            self.assertEqual(header.index(cell), width + offset, cell)
+        self.assertEqual(row.index("9.788"), width)
+        self.assertEqual(row.index("0.1014"), width + 8)
+        self.assertEqual(row.index("0.1029"), width + 20)
+        self.assertEqual(row.index("0.0004691"), width + 32)
+        self.assertEqual(row.rindex("10"), width + 44)
 
     def testAQuietRowKeepsItsNumbersAndSaysSoAfterThem(self):
         """A topic that went quiet keeps its statistics; the marker goes after them."""
@@ -143,8 +176,8 @@ class HzTableCase(unittest.TestCase):
         text = topic_cli._hz_table_text([_Entry("/t")], [(quiet, None)], 26,
                                         separated=False)
         lines = text.splitlines()
-        self.assertEqual(lines[0], topic_cli._HZ_TABLE_HEADER)
-        self.assertEqual(lines[1], "=" * len(topic_cli._HZ_TABLE_HEADER))
+        self.assertEqual(lines[0], topic_cli._hz_table_header(26))
+        self.assertEqual(lines[1], "=" * (26 + topic_cli._HZ_ROW_TAIL))
         # The columns do not move for a row that has nothing new: the numbers are the
         # ones the window already held and the marker follows the padded window column.
         self.assertEqual(lines[2],
@@ -228,13 +261,28 @@ class HzMeasurementCase(unittest.TestCase):
         # The deviation is around the mean interval: the population's, divided by n.
         self.assertAlmostEqual(row["std_dev_s"], 0.08164965809277261)
 
-    def testTheRowPrintsTheFiveNumbersWithTheirDigits(self):
-        """3 digits for the rate, 4 for the intervals, 7 for the deviation, then the count."""
+    def testTheRowPrintsTheFiveNumbersRoundedAndTrimmed(self):
+        """3 digits for the rate, 5 for the intervals, 7 for the deviation, then the count."""
         row = topic_cli._measure(_measured([0.1, 0.2, 0.3]), _Options())[0]
         text = topic_cli._hz_row_text(row, 26)
-        self.assertEqual(text.split(),
-                         ["/t", "5.000", "0.1000", "0.3000", "0.0816497", "3"])
-        self.assertEqual(len(text), 26 + 53)
+        # A tenth of a second is "0.1", not "0.1000": the digits are a ceiling, and a
+        # column does not claim a digit the value does not have.
+        self.assertEqual(text.split(), ["/t", "5.0", "0.1", "0.3", "0.0816497", "3"])
+        self.assertEqual(len(text), 26 + topic_cli._HZ_ROW_TAIL)
+
+    def testANumberIsRoundedToItsColumnAndPrintedAsShortAsItGoes(self):
+        """The digits of a column are what round it; the zeros after them are dropped."""
+        self.assertEqual((topic_cli._HZ_RATE_DIGITS, topic_cli._HZ_DELTA_DIGITS,
+                          topic_cli._HZ_STD_DEV_DIGITS), (3, 5, 7))
+        for value, digits, expected in ((30.0, topic_cli._HZ_RATE_DIGITS, "30.0"),
+                                        (9.7384, topic_cli._HZ_RATE_DIGITS, "9.738"),
+                                        (0.0318, topic_cli._HZ_DELTA_DIGITS, "0.0318"),
+                                        (0.105, topic_cli._HZ_DELTA_DIGITS, "0.105"),
+                                        (0.0004216, topic_cli._HZ_DELTA_DIGITS, "0.00042"),
+                                        (0.0004216, topic_cli._HZ_STD_DEV_DIGITS,
+                                         "0.0004216"),
+                                        (0.0, topic_cli._HZ_DELTA_DIGITS, "0.0")):
+            self.assertEqual(topic_cli._hz_number(value, digits), expected, value)
 
     def testTheWindowIsTheNumberOfIntervalsTheWindowHolds(self):
         """--window caps the intervals behind the numbers; the count is those intervals."""

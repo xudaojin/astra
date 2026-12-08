@@ -521,9 +521,14 @@ class TopicCommandCase(unittest.TestCase):
             self.assertEqual(entry["status"], "ok")
             self.assertGreater(entry["samples"], 0)
             self.assertLessEqual(entry["samples"], 300)
-            # The deviation is an interval in seconds, like the two beside it.
-            self.assertGreater(entry["std_dev_s"], 0.0)
+            # The deviation is an interval in seconds, like the two beside it. A block
+            # whose window holds a single interval has no deviation to report yet and says
+            # 0.0 rather than refusing to answer (4.1), which a busy machine reaches in the
+            # first block of a 300 ms cadence.
+            self.assertGreaterEqual(entry["std_dev_s"], 0.0)
             self.assertLess(entry["std_dev_s"], 1.0)
+            if entry["samples"] > 1:
+                self.assertGreater(entry["std_dev_s"], 0.0)
 
     def testHzOfTwoTopicsPrintsOneRowForEach(self):
         completed = self._topic("hz", self.topic, self.second_topic, "--count", "1",
@@ -536,7 +541,16 @@ class TopicCommandCase(unittest.TestCase):
         # The table, its columns and the rule under the header, exactly once: this run
         # printed one block and the header belongs to the block, not to the run.
         self.assertEqual(completed.stdout.count("min_delta"), 1, completed.stdout)
-        self.assertIn("=" * 79, completed.stdout)
+        # The rule is as long as a padded row -- the topic column is the longest name plus a
+        # gap, and these two names do not reach the 26 character floor -- and the header
+        # above it is one character longer, its last cell reaching one past the rule. A row
+        # carrying a note after its window column is longer than the rule, so the check is a
+        # floor: the geometry itself is pinned by the hz_output cases.
+        rules = [line for line in completed.stdout.splitlines() if set(line) == {"="}]
+        self.assertEqual(len(rules), 1, completed.stdout)
+        self.assertTrue(all(len(row) >= len(rules[0]) for row in rows), completed.stdout)
+        header = completed.stdout.splitlines()[0]
+        self.assertEqual(len(header), len(rules[0]) + 1, completed.stdout)
 
     def testHzJsonCarriesOneObjectPerTopicPerRow(self):
         completed = self._topic("hz", self.topic, self.second_topic, "--count", "2",
