@@ -14,7 +14,10 @@
 | `idl/status.idl` | 车辆状态上报的消息集：9 个 struct + 聚合帧 `StatusSnapshot` |
 | `src/status_publisher.cc` | **系统状态**发布端：1 Hz 把六路状态（设备/内存/GPU/磁盘/网络/负载）合成的一帧发出去 |
 | `src/status_subscriber.cc` | **系统状态**订阅端：订阅一帧并按组打印摘要 |
+| `src/imu_pub_node.cc` | **IMU** 发布端：100 Hz 定时器发 `sensor_msgs::msg::Imu`，header 用 `astra::clock::SystemClock` 打时间戳，协方差是定长 `double[9]` |
+| `src/imu_sub_node.cc` | **IMU** 订阅端：打印 `frame_id`、从 `header.stamp` 算出的延迟、四元数与角速度/加速度及协方差首项 |
 | `test/two_process.sh` | ctest 的两进程驱动（字符串 demo） |
+| `test/imu_two_process.sh` | ctest 的两进程驱动（IMU demo，断言跨 `sensor_msgs`/`std_msgs`/`geometry_msgs` 三包的字段全部到齐） |
 | `test/status_two_process.sh` | ctest 的两进程驱动（状态 demo，断言一帧里六组标记全部跨进程） |
 | `external_consumer/` | 独立 CMake 工程：只用**安装后**的包生成 IDL 类型并两进程收发 |
 

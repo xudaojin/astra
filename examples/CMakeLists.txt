@@ -63,6 +63,20 @@ endforeach ()
 # --- the README snippet, byte for byte --------------------------------------
 # astra_rclcpp/README.md section 4 carries the same program: change one, change the
 # other (CTest: examples.readme_snippet).
+#   imu_pub_node/imu_sub_node            sensor_msgs::msg::Imu on "imu/data_raw"
+#
+# The IMU pair is the cross-package example: sensor_msgs::msg::Imu nests
+# std_msgs::msg::Header (builtin_interfaces::msg::Time) and geometry_msgs members, so
+# it links the three message packages instead of generating its own types.
+foreach (_astra_imu_example imu_pub_node imu_sub_node)
+    string(REPLACE "_node" "" _astra_imu_name "${_astra_imu_example}")
+    add_executable("astra_example_${_astra_imu_name}" "src/${_astra_imu_example}.cc")
+    astra_target_defaults("astra_example_${_astra_imu_name}")
+    target_link_libraries("astra_example_${_astra_imu_name}" PRIVATE
+        astra::rclcpp astra::sensor_msgs astra::std_msgs astra::geometry_msgs
+        astra::builtin_interfaces)
+endforeach ()
+
 add_executable(astra_example_readme readme_example.cc)
 astra_target_defaults(astra_example_readme)
 target_link_libraries(astra_example_readme PRIVATE astra::rclcpp astra_example_idl_msgs)
@@ -88,4 +102,14 @@ if (ASTRA_BUILD_TESTS AND TARGET astra_rmw_cyclonedds_cpp)
         $<TARGET_FILE:astra_example_status_subscriber> $<TARGET_FILE:astra_example_status_publisher> 12 2)
     set_tests_properties(examples.status_two_process PROPERTIES
         TIMEOUT 180)
+
+    # The IMU pair is the cross-package end-to-end test: header (std_msgs +
+    # builtin_interfaces) and the geometry_msgs members must all survive the trip.
+    if (TARGET astra::sensor_msgs)
+        add_test(NAME examples.imu_two_process
+            COMMAND bash "${CMAKE_CURRENT_SOURCE_DIR}/test/imu_two_process.sh"
+            $<TARGET_FILE:astra_example_imu_sub> $<TARGET_FILE:astra_example_imu_pub> 13 3)
+        set_tests_properties(examples.imu_two_process PROPERTIES
+            TIMEOUT 180)
+    endif ()
 endif ()
