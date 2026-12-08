@@ -1016,3 +1016,7 @@ domain 是 CTest 之间的**共享资源**：两个用例用同一个 domain 会
 
 规则：**新增用例先查这张表**，取一个没人用的号；domain ≥187 会落到临时端口区间（`7400+250*domain`），
 在容器/受限网络里可能 bind 失败（docs/03 D15），不要用。
+
+另外：**同一时刻只跑一棵构建树的 ctest**。两个 `ctest` 进程会共用上表这些域，于是彼此看见对方的发布者/节点，
+表现为 `PUBLISHER COUNT` 变 2、节点 PID 对不上、`hz` 行退化成 `no new message (waiting for …)`。
+那种"红"不是缺陷，也不该用重跑掩盖：确认 `pgrep -f "ctest --test-dir"` 为空后再判读结果。
