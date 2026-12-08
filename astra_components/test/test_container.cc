@@ -33,7 +33,7 @@
 #include "astra/components/component_container.hpp"
 #include "astra/components/component_registry.hpp"
 #include "astra/rclcpp/rclcpp.hpp"
-#include "astra_test_components_v1_Heartbeat.hpp"
+#include "astra/test/components/v1/heartbeat.hpp"
 #include "test/component_test_helpers.hpp"
 #include "test/components_test_support.hpp"
 #include "test/plugin/components_test_plugin.hpp"

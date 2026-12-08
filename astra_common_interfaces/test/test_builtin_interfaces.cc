@@ -72,8 +72,8 @@ namespace
 
 } // namespace
 
-#include "builtin_interfaces_msg_Duration.hpp"
-#include "builtin_interfaces_msg_Time.hpp"
+#include "builtin_interfaces/msg/duration.hpp"
+#include "builtin_interfaces/msg/time.hpp"
 
 // The two types of builtin_interfaces, as the package installs them: the round trip, the
 // DDS type name idlc produced and the registry the install ships

@@ -31,12 +31,12 @@
 
 #include "astra/typesupport/idl_type_support.hpp"
 
-#include "astra_typesupport_test_msg_Containers.hpp"
-#include "astra_typesupport_test_msg_Everything.hpp"
-#include "astra_typesupport_test_msg_Nested.hpp"
-#include "astra_typesupport_test_msg_Optionals.hpp"
-#include "astra_typesupport_test_msg_Primitives.hpp"
-#include "astra_typesupport_test_msg_TailOptional.hpp"
+#include "astra/typesupport_test/msg/containers.hpp"
+#include "astra/typesupport_test/msg/everything.hpp"
+#include "astra/typesupport_test/msg/nested.hpp"
+#include "astra/typesupport_test/msg/optionals.hpp"
+#include "astra/typesupport_test/msg/primitives.hpp"
+#include "astra/typesupport_test/msg/tail_optional.hpp"
 
 namespace
 {

@@ -22,15 +22,15 @@
 #include <new>
 #include <vector>
 
-#include "aos_status_msg_DeviceInfo.hpp"
-#include "aos_status_msg_DiskInfo.hpp"
-#include "aos_status_msg_DiskInfoList.hpp"
-#include "aos_status_msg_GpuInfo.hpp"
-#include "aos_status_msg_LoadInfo.hpp"
-#include "aos_status_msg_MemoryInfo.hpp"
-#include "aos_status_msg_NetworkInfo.hpp"
-#include "aos_status_msg_NetworkInfoList.hpp"
-#include "aos_status_msg_StatusSnapshot.hpp"
+#include "aos/status/msg/device_info.hpp"
+#include "aos/status/msg/disk_info.hpp"
+#include "aos/status/msg/disk_info_list.hpp"
+#include "aos/status/msg/gpu_info.hpp"
+#include "aos/status/msg/load_info.hpp"
+#include "aos/status/msg/memory_info.hpp"
+#include "aos/status/msg/network_info.hpp"
+#include "aos/status/msg/network_info_list.hpp"
+#include "aos/status/msg/status_snapshot.hpp"
 #include "astra/idl/idl_type_support_ops.hpp"
 #include "astra/typesupport/idl_type_support.hpp"
 

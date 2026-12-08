@@ -28,7 +28,7 @@
 #include <mutex>
 #include <string>
 
-#include "astra_graph_msg_NodeState.hpp"
+#include "astra/graph/msg/node_state.hpp"
 
 #include "astra/rclcpp/detail/node_impl.hpp"
 #include "astra/rclcpp/publisher.hpp"

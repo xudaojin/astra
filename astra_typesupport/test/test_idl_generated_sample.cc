@@ -30,8 +30,8 @@
 #include "astra/typesupport/type_registry.hpp"
 #include "astra/typesupport/type_support.hpp"
 
-#include "astra_msg_v1_VehicleState.hpp"
-#include "astra_msg_v1_WheelSpeed.hpp"
+#include "astra/msg/v1/vehicle_state.hpp"
+#include "astra/msg/v1/wheel_speed.hpp"
 
 // The frozen contract of the code idl_msgs_gen emits: one IdlTypeSupportOps table per
 // type, every pointer set, naming the type the generated header describes, and usable

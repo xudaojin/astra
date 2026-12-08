@@ -23,7 +23,7 @@
 #include <cstdio>
 #include <memory>
 
-#include "astra_demo_v1_SensorSample.hpp"
+#include "astra/demo/v1/sensor_sample.hpp"
 
 int main(int argc, char** argv)
 {

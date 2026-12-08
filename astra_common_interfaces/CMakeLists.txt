@@ -38,10 +38,10 @@ endif ()
 #
 # The .idl inputs are globbed from <package>/msg/: they are source tree files, one per
 # message, so the glob is the package's message list and nothing else. The *install* list
-# of generated headers is derived from the same file names instead of globbed from the
-# generation directory, because that directory also holds the headers of the types this
-# package imports -- those belong to the package that declares them (a glob would put the
-# same header into two .debs).
+# of generated headers is the namespace directory of this package alone (<package>/msg),
+# never the whole generation directory, because that one also holds the headers of the
+# types this package imports -- those belong to the package that declares them (a
+# directory-wide install would put the same header into two .debs).
 function(astra_common_interfaces_package)
     cmake_parse_arguments(ARG "" "PACKAGE" "UPSTREAM" ${ARGN})
     if (NOT ARG_PACKAGE)
@@ -100,6 +100,11 @@ function(astra_common_interfaces_package)
         INSTALL_REGISTRY
         # The registry of a package ships in that package's .deb, never in astra-idl's.
         REGISTRY_COMPONENT astra_${ARG_PACKAGE}
+        # The generated headers of this package, installed with the layout of the type
+        # names: <prefix>/include/std_msgs/msg/header.hpp, which is what a consumer of
+        # this package writes in its own source (docs/08-type-model.md).
+        INSTALL_HEADERS ${ARG_PACKAGE}/msg
+        HEADER_COMPONENT astra_${ARG_PACKAGE}
         TYPE_SUPPORT_BRIDGE)
 
     # idlc writes one flat pair per input .idl (dds/<stem>.{c,h}), but the #include it emits
@@ -117,18 +122,6 @@ function(astra_common_interfaces_package)
             "${_dds_include}/${ARG_PACKAGE}/msg/${_stem}.h" SYMBOLIC)
     endforeach ()
     target_include_directories(${_target} SYSTEM PRIVATE "${_dds_include}")
-
-    # The generated headers of this package's own messages, flat in <prefix>/include, which
-    # is the directory the exported target advertises. The name is the IDL module path
-    # flattened plus the message name, e.g. std_msgs_msg_Header.hpp for std_msgs::msg::Header.
-    set(_headers)
-    foreach (_idl IN LISTS _idls)
-        get_filename_component(_stem "${_idl}" NAME_WE)
-        list(APPEND _headers "${_gen}/${ARG_PACKAGE}_msg_${_stem}.hpp")
-    endforeach ()
-    install(FILES ${_headers}
-        DESTINATION ${CMAKE_INSTALL_INCLUDEDIR}
-        COMPONENT astra_${ARG_PACKAGE})
 
     # Two of the include directories the generator attaches are build tree details. Leaving
     # them in the interface would write this machine's build directory into the installed

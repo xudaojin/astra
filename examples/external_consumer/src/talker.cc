@@ -23,8 +23,9 @@
 #include <cstdio>
 #include <thread>
 
-// IDL 生成的头：全限定名 astra::demo::v1::SensorSample 的 "::" 换成 "_"。
-#include "astra_demo_v1_SensorSample.hpp"
+// IDL 生成的头：命名空间路径 + snake_case 文件名
+// （astra::demo::v1::SensorSample -> astra/demo/v1/sensor_sample.hpp）。
+#include "astra/demo/v1/sensor_sample.hpp"
 
 int main(int argc, char** argv)
 {

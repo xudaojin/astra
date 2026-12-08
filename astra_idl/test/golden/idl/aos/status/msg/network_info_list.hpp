@@ -28,7 +28,7 @@
 
 #include "astra/idl/idl_type_descriptor.hpp"
 #include "astra/idl/idl_type_support_ops.hpp"
-#include "aos_status_msg_NetworkInfo.hpp"
+#include "aos/status/msg/network_info.hpp"
 
 struct dds_topic_descriptor;
 

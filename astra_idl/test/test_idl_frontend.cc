@@ -101,15 +101,16 @@ TEST(IdlFrontend, MergesIncludedAndReopenedModulesWithoutDuplicates)
     EXPECT_NE(result.output.find("idl_msgs_gen: 9 file(s) written for 2 type(s)"), std::string::npos)
         << result.output;
 
-    // Exactly one header per type: "module probe" is reopened in both files, the
-    // merge must not emit probe::base::Header twice. "types" is the registry directory
-    // of docs/09-type-registry.md; its content is asserted by the type_registry test.
+    // Exactly one header per type, at the path of the type's IDL name: "module probe" is
+    // reopened in both files, the merge must not emit probe::base::Header twice, and the
+    // two headers live under one "probe" directory instead of in two flat files. "types"
+    // is the registry directory of docs/09-type-registry.md; its content is asserted by
+    // the type_registry test.
     const std::vector<std::string> written = astra_idl_test::list_directory(directory.file("out"));
     const std::vector<std::string> expected = {
-        "probe_base_Header.hpp",
+        "probe",
         "probe_base_type_support.cc",
         "probe_base_types.cc",
-        "probe_main_Payload.hpp",
         "probe_main_type_support.cc",
         "probe_main_types.cc",
         "types",
@@ -118,8 +119,8 @@ TEST(IdlFrontend, MergesIncludedAndReopenedModulesWithoutDuplicates)
 
     // The nested reference is a real include, not a forward declaration.
     std::string payload_header;
-    ASSERT_TRUE(astra_idl_test::read_file(directory.file("out") + "/probe_main_Payload.hpp", &payload_header));
-    EXPECT_NE(payload_header.find("#include \"probe_base_Header.hpp\""), std::string::npos) << payload_header;
+    ASSERT_TRUE(astra_idl_test::read_file(directory.file("out") + "/probe/main/payload.hpp", &payload_header));
+    EXPECT_NE(payload_header.find("#include \"probe/base/header.hpp\""), std::string::npos) << payload_header;
     EXPECT_NE(payload_header.find("::probe::base::Header header;"), std::string::npos) << payload_header;
     EXPECT_NE(payload_header.find("std::vector<::probe::base::Header> history;"), std::string::npos)
         << payload_header;
@@ -169,7 +170,7 @@ TEST(IdlFrontend, EmitsIdsOptionalArraysEnumsAndTypedefs)
 
     std::string header;
     std::string table;
-    ASSERT_TRUE(astra_idl_test::read_file(directory.file("out") + "/demo_Annotated.hpp", &header));
+    ASSERT_TRUE(astra_idl_test::read_file(directory.file("out") + "/demo/annotated.hpp", &header));
     ASSERT_TRUE(astra_idl_test::read_file(directory.file("out") + "/annotated_types.cc", &table));
 
     // docs/08-type-model.md §3 member mapping plus the two extras S1 decides:
@@ -192,7 +193,7 @@ TEST(IdlFrontend, EmitsIdsOptionalArraysEnumsAndTypedefs)
     EXPECT_NE(header.find("return &Annotated_descriptor;"), std::string::npos) << header;
 
     std::string enum_header;
-    ASSERT_TRUE(astra_idl_test::read_file(directory.file("out") + "/demo_Color.hpp", &enum_header));
+    ASSERT_TRUE(astra_idl_test::read_file(directory.file("out") + "/demo/color.hpp", &enum_header));
     EXPECT_NE(enum_header.find("enum class Color : int32_t"), std::string::npos) << enum_header;
     EXPECT_NE(enum_header.find("    RED = 0,"), std::string::npos) << enum_header;
     EXPECT_NE(enum_header.find("    BLUE = 2,"), std::string::npos) << enum_header;

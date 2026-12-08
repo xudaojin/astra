@@ -36,7 +36,7 @@
 #include <memory>
 #include <string>
 #include "astra/logging/alog.hpp"
-#include "astra_demo_strings_String.hpp"
+#include "astra/demo/strings/string.hpp"
 
 
 namespace

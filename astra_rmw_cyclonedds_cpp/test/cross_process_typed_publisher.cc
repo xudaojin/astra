@@ -53,7 +53,7 @@
 #include "astra/rmw_cyclonedds/detail/backend.hpp"
 #include "astra/rmw_cyclonedds/detail/typed_topic.hpp"
 #include "astra/typesupport/idl_type_support.hpp"
-#include "aos_status_msg_DeviceInfo.hpp"
+#include "aos/status/msg/device_info.hpp"
 #include "status.h"
 
 namespace

@@ -72,10 +72,10 @@ namespace
 
 } // namespace
 
-#include "builtin_interfaces_msg_Time.hpp"
-#include "std_msgs_msg_Header.hpp"
-#include "std_msgs_msg_MultiArrayDimension.hpp"
-#include "std_msgs_msg_MultiArrayLayout.hpp"
+#include "builtin_interfaces/msg/time.hpp"
+#include "std_msgs/msg/header.hpp"
+#include "std_msgs/msg/multi_array_dimension.hpp"
+#include "std_msgs/msg/multi_array_layout.hpp"
 
 // Header carries the Time of the imported package, not a copy of it.
 static_assert(std::is_same<decltype(std_msgs::msg::Header::stamp), builtin_interfaces::msg::Time>::value,

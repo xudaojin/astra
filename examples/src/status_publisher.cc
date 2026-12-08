@@ -41,9 +41,9 @@
 #include <memory>
 #include <string>
 
-// 生成头一个类型一个文件，文件名是全限定名的 "::" 换成 "_"；这一个头已经 include
-// 了 StatusSnapshot 引用的六个类型（生成器按依赖写 #include）。
-#include "aos_status_msg_StatusSnapshot.hpp"
+// 生成头一个类型一个文件，命名空间路径 + snake_case 文件名；这一个头已经 include 了
+// StatusSnapshot 引用的六个类型（生成器按依赖写 #include）。
+#include "aos/status/msg/status_snapshot.hpp"
 
 namespace
 {

@@ -27,8 +27,8 @@
 #include "astra/rcl/context.hpp"
 #include "astra/rcl/errors.hpp"
 #include "astra/rcl/types.hpp"
-#include "astra_test_rcl_v1_GearReport.hpp"
-#include "astra_test_rcl_v1_VehicleState.hpp"
+#include "astra/test/rcl/v1/gear_report.hpp"
+#include "astra/test/rcl/v1/vehicle_state.hpp"
 
 namespace astra_rcl_test
 {

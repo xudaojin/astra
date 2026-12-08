@@ -24,11 +24,13 @@
 #include <sys/stat.h>
 #include <unistd.h>
 
+#include <algorithm>
 #include <cerrno>
 #include <cstring>
 #include <fstream>
 #include <iterator>
 #include <string>
+#include <vector>
 
 namespace astra
 {
@@ -118,6 +120,29 @@ namespace astra
                 }
                 ::closedir(directory);
                 return removed && ::rmdir(path.c_str()) == 0;
+            }
+
+            /// Sorted names of the entries of @p path, "." and ".." excluded; a path that
+            /// cannot be read gives an empty list.
+            inline std::vector<std::string> list_entries(const std::string& path)
+            {
+                std::vector<std::string> names;
+                DIR* directory = ::opendir(path.c_str());
+                if (directory == nullptr)
+                {
+                    return names;
+                }
+                while (const dirent* entry = ::readdir(directory))
+                {
+                    const std::string name = entry->d_name;
+                    if (name != "." && name != "..")
+                    {
+                        names.push_back(name);
+                    }
+                }
+                ::closedir(directory);
+                std::sort(names.begin(), names.end());
+                return names;
             }
 
             inline bool read_binary_file(const std::string& path, std::string* content, std::string* error)

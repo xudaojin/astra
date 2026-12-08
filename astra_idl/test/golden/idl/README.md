@@ -27,12 +27,18 @@ clang-format 的换行与对齐取决于整行宽度，靠字符串模板精确�
     <build>/astra_idl/idl_msgs_gen -o astra_idl/test/golden/idl spike/idl_first/status.idl
     <build>/astra_idl/idl_msgs_gen -o astra_idl/test/golden/idl/annotated astra_idl/test/idl/annotated.idl
 
+头文件按命名空间分层，所以更新时旧的扁平文件（`aos_status_msg_*.hpp`）要先删掉，
+否则 golden 目录会同时留着两套名字。生成器也会写 `types/`（注册表 JSON），
+基准只收 `.hpp` / `.cc`，那份 JSON 不要提交进本目录。
+
 只在**有意**改动生成格式（或有意改 `status.idl`）时做。提交前确认
 `ctest -R astra_idl` 全绿。
 
 ## 这些文件长什么样
 
-- `<prefix>_<Type>.hpp`：一个类型的 C++ 结构体（**没有** `using TypeSupport = ...` 成员别名，S6a 移除，
+- `<命名空间路径>/<snake_case>.hpp`：一个类型的 C++ 结构体。目录是类型的命名空间，文件名是
+  类型名的 rosidl snake_case 写法（`aos::status::msg::DeviceInfo` → `aos/status/msg/device_info.hpp`，
+  见 `docs/08-type-model.md` §3.2）。内容（**没有** `using TypeSupport = ...` 成员别名，S6a 移除，
   D23 之后的原因是「不必要」——见 `docs/08-type-model.md` §3.1）+
   `extern const ::astra::typesupport::TypeDescriptor <Type>_descriptor;` +
   描述符的 ADL 访问器 `astra_idl_type_descriptor(const <Type>*)`

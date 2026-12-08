@@ -44,7 +44,7 @@
 #include "astra/rclcpp/qos.hpp"
 #include "astra/rclcpp/subscription.hpp"
 #include "astra/rclcpp/type_support.hpp"
-#include "astra_fixture_Chatter.hpp"
+#include "astra/fixture/chatter.hpp"
 
 namespace
 {

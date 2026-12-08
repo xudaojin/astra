@@ -80,9 +80,13 @@ astra_generate_idl_types(TARGET astra_rclcpp
     PACKAGE astra_rclcpp
     INSTALL_REGISTRY
     REGISTRY_COMPONENT astra_rclcpp
+    # The generated graph headers ship with this module, at the path of their type name:
+    # <prefix>/include/astra/graph/msg/node_state.hpp (docs/08-type-model.md §3.2).
+    INSTALL_HEADERS astra/graph/msg
+    HEADER_COMPONENT astra_rclcpp
     TYPE_SUPPORT_BRIDGE)
 
-# The generation directory on the interface and on the install tree:
+# The generation directory, on the build tree interface:
 # `include/astra/rclcpp/graph.hpp` includes the generated NodeState header, so a consumer
 # (astra_tools) reaches it through this module, and the headers are installed like any
 # other public header.
@@ -93,7 +97,8 @@ set(ASTRA_RCLCPP_IDL_DIR "${CMAKE_CURRENT_BINARY_DIR}/astra_generated_idl/astra_
 set(ASTRA_RCLCPP_IDL_REGISTRY_DIR "${ASTRA_RCLCPP_IDL_DIR}"
     CACHE INTERNAL "astra_rclcpp: build-tree type registry root of the graph message package")
 # astra_generate_idl_types adds three build-tree entries to the interface: the per type
-# headers (re-stated below as build+install), the directory idlc writes the C header into,
+# headers (installed by INSTALL_HEADERS above, kept below as a BUILD_INTERFACE entry), the
+# directory idlc writes the C header into,
 # and the include directory of the DDS library. None of the last two belongs on the
 # interface of an *installed* package: the generated C++ header forward declares
 # dds_topic_descriptor, and the C header is only ever included by the .c file that sits
@@ -102,10 +107,11 @@ set(ASTRA_RCLCPP_IDL_REGISTRY_DIR "${ASTRA_RCLCPP_IDL_DIR}"
 get_target_property(_astra_rclcpp_includes astra_rclcpp INTERFACE_INCLUDE_DIRECTORIES)
 list(FILTER _astra_rclcpp_includes EXCLUDE REGEX "astra_generated_idl/astra_rclcpp")
 list(FILTER _astra_rclcpp_includes EXCLUDE REGEX "TARGET_PROPERTY:cyclone_dds")
+# An installed consumer needs no extra include directory for the generated headers: they
+# are installed below <prefix>/include, which is already on this module's interface.
 set_property(TARGET astra_rclcpp PROPERTY INTERFACE_INCLUDE_DIRECTORIES
     ${_astra_rclcpp_includes}
-    "$<BUILD_INTERFACE:${ASTRA_RCLCPP_IDL_DIR}>"
-    "$<INSTALL_INTERFACE:${CMAKE_INSTALL_INCLUDEDIR}/astra/graph_msg>")
+    "$<BUILD_INTERFACE:${ASTRA_RCLCPP_IDL_DIR}>")
 # SYSTEM is a flag on an include directory, so the generator's DDS include directory is
 # recorded in this list as well. This module has no system include directory of its own, so
 # the list is cleared instead of filtered.
@@ -122,11 +128,6 @@ if (_astra_rclcpp_link_interfaces)
     set_property(TARGET astra_rclcpp PROPERTY INTERFACE_LINK_LIBRARIES
         ${_astra_rclcpp_link_interfaces})
 endif ()
-install(FILES
-    "${ASTRA_RCLCPP_IDL_DIR}/astra_graph_msg_NodeState.hpp"
-    "${ASTRA_RCLCPP_IDL_DIR}/astra_graph_msg_Endpoint.hpp"
-    DESTINATION ${CMAKE_INSTALL_INCLUDEDIR}/astra/graph_msg
-    COMPONENT astra_rclcpp)
 
 if (ASTRA_ENABLE_INTRAPROCESS)
     target_compile_definitions(astra_rclcpp PRIVATE ASTRA_RCLCPP_ENABLE_INTRAPROCESS=1)

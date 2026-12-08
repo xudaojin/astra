@@ -72,13 +72,13 @@ namespace
 
 } // namespace
 
-#include "geometry_msgs_msg_Accel.hpp"
-#include "geometry_msgs_msg_Point.hpp"
-#include "geometry_msgs_msg_Pose.hpp"
-#include "geometry_msgs_msg_PoseArray.hpp"
-#include "geometry_msgs_msg_PoseWithCovariance.hpp"
-#include "geometry_msgs_msg_Quaternion.hpp"
-#include "std_msgs_msg_Header.hpp"
+#include "geometry_msgs/msg/accel.hpp"
+#include "geometry_msgs/msg/point.hpp"
+#include "geometry_msgs/msg/pose.hpp"
+#include "geometry_msgs/msg/pose_array.hpp"
+#include "geometry_msgs/msg/pose_with_covariance.hpp"
+#include "geometry_msgs/msg/quaternion.hpp"
+#include "std_msgs/msg/header.hpp"
 
 // The nested types are the imported ones, not copies of them.
 static_assert(std::is_same<decltype(geometry_msgs::msg::Pose::position), geometry_msgs::msg::Point>::value,

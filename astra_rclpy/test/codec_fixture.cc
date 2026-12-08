@@ -49,8 +49,8 @@
 
 #include "astra/rcutils/error_handling.hpp"
 #include "astra/typesupport/idl_type_support.hpp"
-#include "astra_rclpy_test_Device.hpp"
-#include "astra_rclpy_test_Sample.hpp"
+#include "astra/rclpy/test/device.hpp"
+#include "astra/rclpy/test/sample.hpp"
 
 namespace
 {

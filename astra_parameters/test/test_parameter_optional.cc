@@ -31,7 +31,7 @@
 
 #include "astra/rclcpp/rclcpp.hpp"
 #include "parameter_dds_support.hpp"
-#include "astra_test_parameters_v1_Probe.hpp"
+#include "astra/test/parameters/v1/probe.hpp"
 
 namespace
 {

@@ -31,9 +31,10 @@ namespace
         std::fprintf(stderr, "usage: idl_msgs_gen -o <out_dir> [-I <dir>]... [--python-out <dir>]\n"
                              "                   [--python-module <name>] <file.idl>...\n");
         std::fprintf(stderr,
-                     "  -o <out_dir>           directory that receives one header per type, <stem>_types.cc and\n"
-                     "                         the type registry of docs/09-type-registry.md (types/index.json +\n"
-                     "                         JSON per type)\n"
+                     "  -o <out_dir>           directory that receives one header per type at the path of the\n"
+                     "                         type's IDL name (<pkg>/msg/<snake_case>.hpp), <stem>_types.cc\n"
+                     "                         and the type registry of docs/09-type-registry.md\n"
+                     "                         (types/index.json + JSON per type)\n"
                      "  -I <dir>               directory searched for #include; the input's own directory is\n"
                      "                         implicit\n"
                      "  --python-out <dir>     also write the Python message classes of docs/design/\n"

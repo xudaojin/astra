@@ -41,10 +41,24 @@ find_package(Threads REQUIRED)
 add_library(astra_example_idl_msgs SHARED)
 astra_target_defaults(astra_example_idl_msgs)
 target_link_libraries(astra_example_idl_msgs PUBLIC astra::idl)
+
+# The generated headers of these types are installed (INSTALL_HEADERS below, into
+# astra-idl.deb next to their registry), so the library that carries their schema
+# tables and DDS descriptors has to be installed too: a header a consumer can include
+# but cannot link against is a trap, not a feature.
+install(TARGETS astra_example_idl_msgs
+    LIBRARY DESTINATION ${CMAKE_INSTALL_LIBDIR} COMPONENT astra_idl
+    ARCHIVE DESTINATION ${CMAKE_INSTALL_LIBDIR} COMPONENT astra_idl)
 astra_generate_idl_types(TARGET astra_example_idl_msgs
     IDLS idl/std_string.idl idl/vehicle_state.idl idl/status.idl
     PACKAGE astra_examples
     INSTALL_REGISTRY
+    # The generated headers land at the paths of their type names, i.e.
+    # <prefix>/include/astra/demo/strings/string.hpp, astra/msg/vehicle_state.hpp and
+    # aos/status/msg/*.hpp. One entry per namespace directory of the three .idl files
+    # (docs/08-type-model.md §3.2); the examples are not a package of their own, so they
+    # ship in astra-idl.deb like the registry above.
+    INSTALL_HEADERS astra/demo/strings astra/msg aos/status/msg
     TYPE_SUPPORT_BRIDGE)
 
 # --- the two-process pairs --------------------------------------------------

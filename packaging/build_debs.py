@@ -99,7 +99,7 @@ RUNTIME_DEPENDS = {
     # The message packages of astra_common_interfaces (docs/design/astra_common_interfaces.md
     # section 6). A package whose generated headers include another package's generated
     # headers cannot express that in the ELF: the header is compiled against, not linked
-    # against, so a consumer of std_msgs_msg_Header.hpp needs builtin_interfaces_msg_Time.hpp
+    # against, so a consumer of std_msgs/msg/header.hpp needs builtin_interfaces/msg/time.hpp
     # to be installed even where DT_NEEDED says nothing. The dependency chain of the
     # catalogue is builtin_interfaces <- std_msgs <- geometry_msgs <- sensor_msgs/nav_msgs.
     "astra_std_msgs": ["astra-builtin-interfaces"],

@@ -33,8 +33,8 @@
 #include <utility>
 #include <vector>
 
-#include "aos_status_msg_DeviceInfo.hpp"
-#include "aos_status_msg_StatusSnapshot.hpp"
+#include "aos/status/msg/device_info.hpp"
+#include "aos/status/msg/status_snapshot.hpp"
 #include "astra/idl/detail/sha256.hpp"
 #include "astra/idl/idl_generator.hpp"
 #include "astra/idl/idl_type_descriptor.hpp"
@@ -626,7 +626,7 @@ TEST(TypeRegistry, ListsOnlyTheTypesTheInputsDeclare)
     // Nothing else is cut: the header and the schema table of the importing input still
     // carry the imported type, which is what keeps a cross package member compiling and
     // decoding with the very same codec.
-    EXPECT_TRUE(astra_idl_test::file_exists(imported.file("out") + "/probe_base_Header.hpp"));
+    EXPECT_TRUE(astra_idl_test::file_exists(imported.file("out") + "/probe/base/header.hpp"));
     std::string imported_table;
     ASSERT_TRUE(astra_idl_test::read_file(imported.file("out") + "/probe_main_types.cc", &imported_table));
     EXPECT_NE(imported_table.find("Header_descriptor = {"), std::string::npos) << imported_table;

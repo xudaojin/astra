@@ -63,6 +63,7 @@ astra_generate_idl_types(TARGET astra_example_idl_msgs
     IDLS idl/std_string.idl idl/vehicle_state.idl idl/status.idl
     PACKAGE astra_examples
     INSTALL_REGISTRY
+    INSTALL_HEADERS astra/demo/strings astra/msg aos/status/msg
     TYPE_SUPPORT_BRIDGE)
 ```
 
@@ -70,8 +71,13 @@ astra_generate_idl_types(TARGET astra_example_idl_msgs
   `TypeSupportPtr`——没有它就**编不过发布端**（docs/design/astra_typesupport.md §9.10）。
 - `INSTALL_REGISTRY`：类型注册表装到 `<prefix>/share/astra/types/astra_examples`，工具可以不链接生成类型
   就解码载荷（docs/09-type-registry.md §2）。
-- 生成头一个类型一个文件，文件名是全限定名的 `::` 换成 `_`：
-  `astra::demo::strings::String` → `astra_demo_strings_String.hpp`。
+- `INSTALL_HEADERS`：按**命名空间目录**把生成头装到 prefix（`include/astra/demo/strings/`、
+  `include/astra/msg/`、`include/aos/status/msg/`），和注册表一样归 astra-idl.deb。
+- 生成头一个类型一个文件，**文件路径就是类型的 IDL 全限定名**（命名空间每一段是一级目录，
+  文件名是类型名的 rosidl snake_case 写法）：`astra::demo::strings::String` →
+  `astra/demo/strings/string.hpp`，
+  所以源码里写 `#include "astra/demo/strings/string.hpp"`（include 根仍是生成目录，见
+  docs/08-type-model.md）。
 
 ## 运行（两个终端，**不需要设置任何环境变量**）
 

@@ -34,7 +34,7 @@
 #include "astra/components/component_loader.hpp"
 #include "astra/components/component_registry.hpp"
 #include "astra/rclcpp/rclcpp.hpp"
-#include "astra_test_components_v1_Heartbeat.hpp"
+#include "astra/test/components/v1/heartbeat.hpp"
 
 namespace
 {

@@ -20,8 +20,8 @@ ROS 2 `common_interfaces` 的 Astra 移植：**一个模块目录、五个消息
 ## 2. 用法
 
 ```cpp
-#include "std_msgs_msg_Header.hpp"
-#include "nav_msgs_msg_Odometry.hpp"
+#include "std_msgs/msg/header.hpp"
+#include "nav_msgs/msg/odometry.hpp"
 
 nav_msgs::msg::Odometry odometry;
 odometry.header.frame_id = "odom";     // std_msgs::msg::Header
@@ -34,8 +34,9 @@ target_link_libraries(my_node PRIVATE astra::nav_msgs)   # 传递闭包带 std/g
 ```
 
 类型名就是 ROS 2 的名字（`std_msgs::msg::Header`、`nav_msgs::msg::Odometry`），
-生成头名是 IDL 模块路径压平后的名字（`std_msgs_msg_Header.hpp`），
-注册表在 `<prefix>/share/astra/types/<package>/index.json`。
+生成头是命名空间路径 + rosidl 的 snake_case 文件名（`std_msgs/msg/header.hpp`、
+`nav_msgs/msg/odometry.hpp`，装在
+`<prefix>/include` 下），注册表在 `<prefix>/share/astra/types/<package>/index.json`。
 
 ## 3. 构建与测试
 

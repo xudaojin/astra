@@ -36,7 +36,7 @@
 #include "astra/parameters/detail/parameter_file.hpp"
 #include "astra/rclcpp/exceptions.hpp"
 #include "astra/rclcpp/qos.hpp"
-#include "astra_parameters_v1_ParameterEvent.hpp"
+#include "astra/parameters/v1/parameter_event.hpp"
 
 namespace astra
 {

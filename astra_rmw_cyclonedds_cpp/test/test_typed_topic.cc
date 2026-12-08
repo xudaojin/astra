@@ -59,9 +59,9 @@
 #include "astra/rmw_cyclonedds/detail/typed_topic.hpp"
 #include "astra/typesupport/idl_type_support.hpp"
 // One generated header per type of the fixture .idl; the cases below need three.
-#include "astra_rmw_test_typed_CornerPair.hpp"
-#include "astra_rmw_test_typed_Position.hpp"
-#include "astra_rmw_test_typed_Report.hpp"
+#include "astra/rmw_test/typed/corner_pair.hpp"
+#include "astra/rmw_test/typed/position.hpp"
+#include "astra/rmw_test/typed/report.hpp"
 #include "typed_topic.h"
 
 namespace

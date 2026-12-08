@@ -34,7 +34,7 @@
 #include "astra/parameters/parameter_server.hpp"
 #include "parameter_dds_support.hpp"
 
-#include "astra_parameters_v1_ParameterEvent.hpp"
+#include "astra/parameters/v1/parameter_event.hpp"
 
 namespace
 {

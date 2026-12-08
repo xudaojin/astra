@@ -22,7 +22,7 @@
 #include <new>
 #include <vector>
 
-#include "demo_Annotated.hpp"
+#include "demo/annotated.hpp"
 #include "astra/idl/idl_type_support_ops.hpp"
 #include "astra/typesupport/idl_type_support.hpp"
 

@@ -37,8 +37,8 @@
 #include <memory>
 #include <string>
 
-// IDL 生成的类型头：一个类型一个头，文件名是全限定名的 :: 换成 _ 后的结果。
-#include "astra_demo_strings_String.hpp"
+// IDL 生成的类型头：一个类型一个头，命名空间路径 + snake_case 文件名。
+#include "astra/demo/strings/string.hpp"
 #include "astra/logging/logging.hpp"
 
 namespace

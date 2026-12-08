@@ -60,45 +60,12 @@ namespace
         return run_generator_on(astra_idl_test::idl_status_idl(), output);
     }
 
-    /// Asserts that @p output holds exactly the generated files of @p golden_dir, byte
-    /// for byte. The directories also carry human documentation, which is not output.
-    void expect_matches_golden(const std::string& output, const std::string& golden_dir)
-    {
-        std::vector<std::string> golden;
-        for (const std::string& name : astra_idl_test::list_directory(golden_dir))
-        {
-            if (is_generated_file(name))
-            {
-                golden.push_back(name);
-            }
-        }
-        ASSERT_FALSE(golden.empty()) << golden_dir;
-        for (const std::string& name : golden)
-        {
-            std::string generated;
-            std::string expected;
-            ASSERT_TRUE(astra_idl_test::read_file(output + "/" + name, &generated))
-                << "idl_msgs_gen did not write " << name;
-            ASSERT_TRUE(astra_idl_test::read_file(golden_dir + "/" + name, &expected));
-            EXPECT_EQ(generated, expected) << name << " differs from " << golden_dir << "/" << name;
-        }
-
-        std::vector<std::string> written;
-        for (const std::string& name : astra_idl_test::list_directory(output))
-        {
-            if (is_generated_file(name))
-            {
-                written.push_back(name);
-            }
-        }
-        std::sort(written.begin(), written.end());
-        EXPECT_EQ(written, golden) << output << " carries a different file set than " << golden_dir;
-    }
-
     /// Every regular file below @p root, recursively, relative to it and sorted.
     ///
-    /// list_directory() is one level deep; the registry of docs/09-type-registry.md
-    /// adds a directory per input .idl and those JSON files are generator output too.
+    /// list_directory() is one level deep, but neither of the two outputs that carry a
+    /// directory is at the top: a type header lives at the path of the type's IDL name
+    /// ("aos/status/msg/device_info.hpp") and the registry of docs/09-type-registry.md
+    /// adds a directory per input .idl.
     std::vector<std::string> list_files_recursive(const std::string& root)
     {
         std::vector<std::string> files;
@@ -121,6 +88,47 @@ namespace
         }
         std::sort(files.begin(), files.end());
         return files;
+    }
+
+    /// The generated files of @p root, recursively, skipping a first level entry named
+    /// @p skip_top: the golden directory carries human documentation next to the
+    /// generator output, and its root also carries a second fixture ("annotated").
+    std::vector<std::string> generated_files(const std::string& root, const std::string& skip_top)
+    {
+        std::vector<std::string> files;
+        for (const std::string& name : list_files_recursive(root))
+        {
+            if (!skip_top.empty() && name.compare(0, skip_top.size() + 1, skip_top + "/") == 0)
+            {
+                continue;
+            }
+            if (is_generated_file(name))
+            {
+                files.push_back(name);
+            }
+        }
+        return files;
+    }
+
+    /// Asserts that @p output holds exactly the generated files of @p golden_dir, byte
+    /// for byte. The directories also carry human documentation, which is not output.
+    void expect_matches_golden(const std::string& output, const std::string& golden_dir,
+                               const std::string& skip_top = std::string())
+    {
+        const std::vector<std::string> golden = generated_files(golden_dir, skip_top);
+        ASSERT_FALSE(golden.empty()) << golden_dir;
+        for (const std::string& name : golden)
+        {
+            std::string generated;
+            std::string expected;
+            ASSERT_TRUE(astra_idl_test::read_file(output + "/" + name, &generated))
+                << "idl_msgs_gen did not write " << name;
+            ASSERT_TRUE(astra_idl_test::read_file(golden_dir + "/" + name, &expected));
+            EXPECT_EQ(generated, expected) << name << " differs from " << golden_dir << "/" << name;
+        }
+
+        EXPECT_EQ(generated_files(output, std::string()), golden)
+            << output << " carries a different file set than " << golden_dir;
     }
 
     std::vector<std::string> split_lines(const std::string& text)
@@ -160,10 +168,10 @@ TEST(IdlGolden, WritesTheGoldenFilesByteForByte)
     EXPECT_NE(result.output.find("idl_msgs_gen: 21 file(s) written for 9 type(s)"), std::string::npos)
         << result.output;
 
-    // golden/idl also holds .clang-format, README.md and the "annotated" subdirectory
-    // (documentation and a second fixture, not output of this input), so only the
-    // generated suffixes count.
-    expect_matches_golden(directory.file("out"), astra_idl_test::idl_golden_dir());
+    // golden/idl also holds README.md and the "annotated" subdirectory (documentation and
+    // a second fixture, not output of this input), so only the generated suffixes below
+    // the fixture's own files count.
+    expect_matches_golden(directory.file("out"), astra_idl_test::idl_golden_dir(), "annotated");
 }
 
 /// The member shape fixture: @id, @optional, a fixed size array (the "{}" default member
@@ -198,10 +206,11 @@ TEST(IdlGolden, ReportsEveryTypeInDeclarationOrder)
     // One "generated" line per file, in emission order: the nine type headers in
     // declaration order first, then the schema table of status.idl and its
     // TypeSupportPtr bridge, then the nine registry files of docs/09-type-registry.md
-    // in the same order, index.json last.
+    // in the same order, index.json last. A header is named by the path of its type's
+    // IDL name, so the file it reports is the one a consumer includes.
     EXPECT_EQ(lines.size(), 22u);
-    EXPECT_EQ(lines[0], "idl_msgs_gen: generated 'aos_status_msg_DeviceInfo.hpp'");
-    EXPECT_EQ(lines[8], "idl_msgs_gen: generated 'aos_status_msg_StatusSnapshot.hpp'");
+    EXPECT_EQ(lines[0], "idl_msgs_gen: generated 'aos/status/msg/device_info.hpp'");
+    EXPECT_EQ(lines[8], "idl_msgs_gen: generated 'aos/status/msg/status_snapshot.hpp'");
     EXPECT_EQ(lines[9], "idl_msgs_gen: generated 'status_types.cc'");
     EXPECT_EQ(lines[10], "idl_msgs_gen: generated 'status_type_support.cc'");
     EXPECT_EQ(lines[11], "idl_msgs_gen: generated 'types/status/aos_status_msg_DeviceInfo.json'");
@@ -261,6 +270,30 @@ TEST(IdlGolden, RejectsAWrongInvocation)
         astra_idl_test::run_command(astra_idl_test::idl_gen_path() + " -o");
     EXPECT_EQ(missing_value.exit_code, 2);
     EXPECT_NE(missing_value.error.find("'-o' needs a value"), std::string::npos) << missing_value.error;
+}
+
+/// A build directory is generated into again, so a header this run no longer writes --
+/// the type was renamed, or the rule that names the file was -- must not stay next to the
+/// one it produced: the install rule copies the namespace directories as they are.
+TEST(IdlGolden, RemovesTheHeadersOfAnEarlierRun)
+{
+    astra_idl_test::TempDir directory;
+    ASSERT_FALSE(directory.path().empty());
+    ASSERT_EQ(::mkdir(directory.file("out").c_str(), 0777), 0);
+    ASSERT_EQ(::mkdir(directory.file("out/legacy").c_str(), 0777), 0);
+    // The two names an earlier run could have written: one at the top, one below a
+    // directory of its own.
+    ASSERT_TRUE(astra_idl_test::write_file(directory.file("out/earlier_name.hpp"), "// stale\n"));
+    ASSERT_TRUE(astra_idl_test::write_file(directory.file("out/legacy/another_name.hpp"), "// stale\n"));
+
+    const astra_idl_test::CommandResult result = run_generator(directory.file("out"));
+    ASSERT_EQ(result.exit_code, 0) << result.error;
+
+    EXPECT_FALSE(astra_idl_test::file_exists(directory.file("out/earlier_name.hpp")));
+    EXPECT_FALSE(astra_idl_test::file_exists(directory.file("out/legacy")));
+    // What this run did write stays, and the schema table of the input is untouched.
+    EXPECT_TRUE(astra_idl_test::file_exists(directory.file("out/aos/status/msg/device_info.hpp")));
+    EXPECT_TRUE(astra_idl_test::file_exists(directory.file("out/status_types.cc")));
 }
 
 TEST(IdlGolden, FailsOnAMissingInput)

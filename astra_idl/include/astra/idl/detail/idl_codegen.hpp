@@ -39,9 +39,16 @@ namespace astra
                 std::string text;
             };
 
-            /// Header name of one type: "aos::status::msg::DeviceInfo" ->
-            /// "aos_status_msg_DeviceInfo.hpp".
+            /// Header path of one type: the type's IDL name as a path, with the last
+            /// segment in the snake_case spelling rosidl uses:
+            /// "aos::status::msg::DeviceInfo" -> "aos/status/msg/device_info.hpp".
             std::string header_name_of(const TypeModel& type);
+
+            /// rosidl's convert_camel_case_to_lower_case_underscore: "UInt64MultiArray" ->
+            /// "u_int64_multi_array", "PointCloud2" -> "point_cloud2". It is the file name
+            /// of the header ROS 2 generates for the same type, so a port keeps its include
+            /// spelling (docs/08-type-model.md §3.2).
+            std::string snake_case_of(const std::string& name);
 
             /// Schema table source of one input .idl: "aos/status.idl" -> "status_types.cc".
             std::string source_name_of(const std::string& idl_path);

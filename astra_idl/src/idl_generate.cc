@@ -19,6 +19,7 @@
  *****************************************************************************/
 #include "astra/idl/idl_generator.hpp"
 
+#include <algorithm>
 #include <cerrno>
 #include <cstring>
 #include <map>
@@ -47,6 +48,55 @@ namespace astra
                 std::string name = slash == std::string::npos ? path : path.substr(slash + 1);
                 const std::size_t dot = name.find_last_of('.');
                 return (dot == std::string::npos || dot == 0) ? name : name.substr(0, dot);
+            }
+
+            /// Remove the headers of @p prefix (relative to @p directory) that @p keep does
+            /// not name, and the directories that pruning empties.
+            ///
+            /// A header is filed under a name this run computes, so a type that was renamed,
+            /// dropped or renamed *by the naming rule itself* leaves the previous file behind
+            /// in a build directory that is generated into again. Every .hpp below the output
+            /// directory is one run's output, and the install rule copies a namespace
+            /// directory as it is -- so a stale header would ship to a consumer that can no
+            /// longer tell which of the two files the generators of this tree wrote.
+            bool prune_stale_headers(const std::string& directory, const std::string& prefix,
+                                     const std::vector<std::string>& keep, std::string* error)
+            {
+                for (const std::string& name : detail::list_entries(directory))
+                {
+                    const std::string path = detail::join_path(directory, name);
+                    const std::string relative = prefix + name;
+                    if (detail::is_directory(path))
+                    {
+                        if (!prune_stale_headers(path, relative + "/", keep, error))
+                        {
+                            return false;
+                        }
+                        // Only an empty directory is removed: a sibling that this run wrote
+                        // to keeps its content and its parent.
+                        if (detail::list_entries(path).empty() && ::rmdir(path.c_str()) != 0)
+                        {
+                            *error = "cannot remove the stale header directory '" + path + "': " +
+                                std::strerror(errno);
+                            return false;
+                        }
+                        continue;
+                    }
+                    const std::string suffix = ".hpp";
+                    const bool is_header = name.size() > suffix.size() &&
+                        name.compare(name.size() - suffix.size(), suffix.size(), suffix) == 0;
+                    if (!is_header ||
+                        std::find(keep.begin(), keep.end(), relative) != keep.end())
+                    {
+                        continue;
+                    }
+                    if (::unlink(path.c_str()) != 0)
+                    {
+                        *error = "cannot remove the stale header '" + path + "': " + std::strerror(errno);
+                        return false;
+                    }
+                }
+                return true;
             }
 
         } // namespace
@@ -123,11 +173,29 @@ namespace astra
                 result.error = "cannot clear the type registry directory '" + registry_dir + "'";
                 return result;
             }
+            // The headers are replaced for the same reason, one file at a time: a header is
+            // filed under a name this run computes out of the type, so the file an earlier
+            // run wrote for the same type under another name is not overwritten by this one,
+            // and the install rule copies a namespace directory as it is.
+            std::vector<std::string> header_names;
+            for (const detail::RenderedIdlFile& file : files)
+            {
+                if (file.file_name.size() > 4 &&
+                    file.file_name.compare(file.file_name.size() - 4, 4, ".hpp") == 0)
+                {
+                    header_names.push_back(file.file_name);
+                }
+            }
+            if (!prune_stale_headers(output_dir, std::string(), header_names, &result.error))
+            {
+                return result;
+            }
 
             for (const detail::RenderedIdlFile& file : files)
             {
-                // Registry files live one directory deeper ("types/<stem>/<type>.json"),
-                // and no other output carries a directory component.
+                // Two projections of this run carry a directory component: a type header
+                // is written at its IDL name path ("aos/status/msg/device_info.hpp") and a
+                // registry file one directory deeper ("types/<stem>/<type>.json").
                 const std::size_t slash = file.file_name.find_last_of('/');
                 if (slash != std::string::npos &&
                     !detail::make_directories(detail::join_path(output_dir, file.file_name.substr(0, slash))))

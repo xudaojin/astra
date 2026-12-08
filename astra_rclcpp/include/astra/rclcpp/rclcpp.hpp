@@ -28,7 +28,7 @@
 ///
 /// ```cpp
 /// #include <astra/rclcpp/rclcpp.hpp>
-/// #include "astra_msg_VehicleState.hpp"   // astra_generate_idl_types(idl/vehicle_state.idl)
+/// #include "astra/msg/vehicle_state.hpp"   // astra_generate_idl_types(idl/vehicle_state.idl)
 ///
 /// int main(int argc, char** argv) {
 ///   astra::init(argc, argv);

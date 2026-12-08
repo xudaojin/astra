@@ -44,7 +44,7 @@
 #include <thread>
 #include <vector>
 
-#include "aos_status_msg_DeviceInfo.hpp"
+#include "aos/status/msg/device_info.hpp"
 
 namespace
 {

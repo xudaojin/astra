@@ -142,6 +142,11 @@ if (ASTRA_BUILD_TESTS)
             "S0 spike input listed in docs/design/astra_idl.md")
     endif ()
 
+    # The header path of a type (docs/08-type-model.md §3.2): the rosidl snake_case
+    # conversion is pinned by a table, because a wrong conversion still compiles and only
+    # shows up as a file name nobody includes.
+    astra_add_test(MODULE astra_idl NAME idl_header_name SOURCES test/test_idl_header_name.cc)
+
     astra_add_test(MODULE astra_idl NAME idl_golden SOURCES test/test_idl_golden.cc)
     astra_add_test(MODULE astra_idl NAME idl_frontend SOURCES test/test_idl_frontend.cc)
     astra_add_test(MODULE astra_idl NAME idl_fields SOURCES test/test_idl_fields.cc)

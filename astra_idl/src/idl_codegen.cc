@@ -700,9 +700,82 @@ namespace astra
 
             } // namespace
 
+            std::string snake_case_of(const std::string& name)
+            {
+                // rosidl's convert_camel_case_to_lower_case_underscore, in the same two
+                // steps, so this generator names a header exactly the way ROS 2 names the
+                // header of the same type (docs/08-type-model.md §3.2):
+                //   re.sub("(.)([A-Z][a-z]+)", r"\1_\2", value)   -- a word start
+                //   re.sub("([a-z0-9])([A-Z])", r"\1_\2", value)  -- an inner capital
+                //   value.lower()
+                // Both steps are emulated rather than spelled with <regex>. The first one
+                // consumes the character in front of the word it matched, so an upper case
+                // letter that directly follows another one is not split twice: "ABc"
+                // becomes "a_bc", not "a_b_c".
+                std::string word_starts;
+                word_starts.reserve(name.size() + 4);
+                std::size_t index = 0;
+                while (index < name.size())
+                {
+                    const bool word_start = index + 2 < name.size() &&
+                        std::isupper(static_cast<unsigned char>(name[index + 1])) != 0 &&
+                        std::islower(static_cast<unsigned char>(name[index + 2])) != 0;
+                    if (!word_start)
+                    {
+                        word_starts.push_back(name[index]);
+                        ++index;
+                        continue;
+                    }
+                    word_starts.push_back(name[index]);
+                    word_starts.push_back('_');
+                    word_starts.push_back(name[index + 1]);
+                    index += 2;
+                    while (index < name.size() &&
+                           std::islower(static_cast<unsigned char>(name[index])) != 0)
+                    {
+                        word_starts.push_back(name[index]);
+                        ++index;
+                    }
+                }
+
+                std::string snake;
+                snake.reserve(word_starts.size() + 4);
+                for (std::size_t position = 0; position < word_starts.size(); ++position)
+                {
+                    const char character = word_starts[position];
+                    const bool inner_capital = position + 1 < word_starts.size() &&
+                        (std::islower(static_cast<unsigned char>(character)) != 0 ||
+                         std::isdigit(static_cast<unsigned char>(character)) != 0) &&
+                        std::isupper(static_cast<unsigned char>(word_starts[position + 1])) != 0;
+                    snake.push_back(static_cast<char>(std::tolower(static_cast<unsigned char>(character))));
+                    if (inner_capital)
+                    {
+                        snake.push_back('_');
+                    }
+                }
+                return snake;
+            }
+
             std::string header_name_of(const TypeModel& type)
             {
-                return mangled_name(type.full_name) + ".hpp";
+                // The header *path* is the IDL name: every namespace segment is one
+                // directory, and the last segment is the type name in the snake_case
+                // spelling rosidl gives the header of the same type, so
+                // sensor_msgs::msg::Imu is included as "sensor_msgs/msg/imu.hpp"
+                // (docs/08-type-model.md §3.2). The include root stays the generation
+                // directory, so no other include path is involved.
+                const std::vector<std::string> parts = split_name(type.full_name);
+                std::string path;
+                for (std::size_t index = 0; index + 1 < parts.size(); ++index)
+                {
+                    path += parts[index];
+                    path += "/";
+                }
+                if (!parts.empty())
+                {
+                    path += snake_case_of(parts.back());
+                }
+                return path + ".hpp";
             }
 
             std::string source_name_of(const std::string& idl_path)

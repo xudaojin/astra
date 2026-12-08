@@ -72,11 +72,11 @@ namespace
 
 } // namespace
 
-#include "sensor_msgs_msg_CameraInfo.hpp"
-#include "sensor_msgs_msg_Image.hpp"
-#include "sensor_msgs_msg_PointCloud2.hpp"
-#include "sensor_msgs_msg_PointField.hpp"
-#include "std_msgs_msg_Header.hpp"
+#include "sensor_msgs/msg/camera_info.hpp"
+#include "sensor_msgs/msg/image.hpp"
+#include "sensor_msgs/msg/point_cloud2.hpp"
+#include "sensor_msgs/msg/point_field.hpp"
+#include "std_msgs/msg/header.hpp"
 
 static_assert(std::is_same<decltype(sensor_msgs::msg::Image::header), std_msgs::msg::Header>::value,
               "Image::header must be the imported std_msgs::msg::Header");

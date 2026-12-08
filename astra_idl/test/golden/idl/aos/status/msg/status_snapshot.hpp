@@ -28,12 +28,12 @@
 
 #include "astra/idl/idl_type_descriptor.hpp"
 #include "astra/idl/idl_type_support_ops.hpp"
-#include "aos_status_msg_DeviceInfo.hpp"
-#include "aos_status_msg_DiskInfoList.hpp"
-#include "aos_status_msg_GpuInfo.hpp"
-#include "aos_status_msg_LoadInfo.hpp"
-#include "aos_status_msg_MemoryInfo.hpp"
-#include "aos_status_msg_NetworkInfoList.hpp"
+#include "aos/status/msg/device_info.hpp"
+#include "aos/status/msg/disk_info_list.hpp"
+#include "aos/status/msg/gpu_info.hpp"
+#include "aos/status/msg/load_info.hpp"
+#include "aos/status/msg/memory_info.hpp"
+#include "aos/status/msg/network_info_list.hpp"
 
 struct dds_topic_descriptor;
 

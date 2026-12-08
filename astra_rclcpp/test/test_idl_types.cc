@@ -45,10 +45,10 @@
 #include <thread>
 #include <vector>
 
-#include "aos_status_msg_DeviceInfo.hpp"
+#include "aos/status/msg/device_info.hpp"
 #include "astra/typesupport/type_support.hpp"
-#include "astra_test_rclcpp_v1_GearReport.hpp"
-#include "astra_test_rclcpp_v1_VehicleState.hpp"
+#include "astra/test/rclcpp/v1/gear_report.hpp"
+#include "astra/test/rclcpp/v1/vehicle_state.hpp"
 #include "rclcpp_test_support.hpp"
 
 // posix_spawn() takes the environment explicitly.

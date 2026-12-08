@@ -35,7 +35,7 @@
 #include <memory>
 #include <string>
 
-#include "aos_status_msg_StatusSnapshot.hpp"
+#include "aos/status/msg/status_snapshot.hpp"
 
 namespace
 {

@@ -75,7 +75,7 @@ protoc 只负责产出 descriptor set，Astra 侧的全部代码生成在本进�
 依赖方向：
 
 ```
-.idl --(libcycloneddsidl)--> idl_msgs_gen --(写出)--> <stem>.hpp / <stem>_types.cc /
+.idl --(libcycloneddsidl)--> idl_msgs_gen --(写出)--> <ns>/<snake_case>.hpp / <stem>_types.cc /
                                                           <stem>_type_support.cc / types/*.json
                                                                   |
                                                         (被编译，链接 astra::typesupport)
@@ -764,7 +764,7 @@ rm -rf build-idl
 | 入口可执行文件 | `astra_gen` | `idl_msgs_gen` |
 | CMake 函数 | `astra_generate_messages()` | `astra_generate_idl_types()` |
 | 输入 | `FileDescriptorSet`（protoc 产出） | `.idl`（内部先用 `cpp -x c -E` 展开 `#include`） |
-| 输出 | `<stem>.astra.hpp` / `.cc` | 每类型一个 `<full::name>.hpp` + 每输入一份 `<stem>_types.cc` |
+| 输出 | `<stem>.astra.hpp` / `.cc` | 每类型一个 `<ns>/<snake_case>.hpp` + 每输入一份 `<stem>_types.cc` |
 | 产物 | TypeSupport 工厂 + schema hash + 静态注册 | C++ 成员结构体 + 运行期 schema 表（`TypeDescriptor`） |
 | 运行期契约 | `ProtobufTypeSupport` / `register_type_support` | `astra::typesupport::TypeDescriptor`（`docs/08-type-model.md` §2） |
 
@@ -780,7 +780,7 @@ S5 改写 examples 时才决定谁退场。
                                                                      │
                                               TypeModel（拥有自己的 std::string）
                                                                      │
-                            idl_codegen.cc ──► 每类型头 + <stem>_types.cc（C++ 投影）
+                            idl_codegen.cc ──► 每类型头 <ns>/<snake_case>.hpp + <stem>_types.cc（C++ 投影）
                           type_registry.cc ──► types/*.json（JSON 投影，§10）
 
 - **前端适配层**：`include/astra/idl/detail/idl_frontend.hpp` + `src/idl_frontend.cc`。
@@ -850,7 +850,8 @@ S5 改写 examples 时才决定谁退场。
   生成头因此仍不需要 `dds/dds.h`，只做序列化的 TU 不会被拉进 DDS 头。
 - 枚举没有 DDS 类型（`idlc -l c` 不为枚举生成描述符），因此只有结构体带这个钩子。
 - `@optional T` → `std::optional<T>`：has 信息进 C++ 类型本身（S0 结论），同时 `is_optional` 进制表。
-- 引用其它结构体/枚举用 `::aos::status::msg::X` 全限定名，并 `#include` 对应生成头，因此每个生成头
+- 引用其它结构体/枚举用 `::aos::status::msg::X` 全限定名，并 `#include "aos/status/msg/x.hpp"`
+  （就是该类型的 IDL 路径，见 `docs/08-type-model.md` §3.2），因此每个生成头
   **自成一体**（可单独编译，也满足头文件自包含检查的同一标准）。
 - 枚举生成 `enum class X : int32_t`（`docs/08-type-model.md` §5：按底层 int32 编码）。
 - **生成头里没有 `using TypeSupport = ...` 成员别名**。D23 之前这是**硬约束**：擦除类
@@ -901,10 +902,18 @@ S5 改写 examples 时才决定谁退场。
                              IDLS <a.idl> [<b.idl> ...]
                              [INCLUDE_DIRS <dir> ...]
                              [TYPE_SUPPORT_BRIDGE]
-                             [INSTALL_REGISTRY PACKAGE <name>])
+                             [INSTALL_REGISTRY PACKAGE <name>]
+                             [INSTALL_HEADERS <ns-dir> ...]
+                             [HEADER_COMPONENT <component>])
 
 - 生成物落在 `<build>/<模块目录>/astra_generated_idl/<target>/`；`<stem>_types.cc` 加入目标，
   生成目录设为该目标的 `PUBLIC` include 目录。
+- 每个类型的头落在**它自己 IDL 名字的路径**上（`<ns>/<snake_case>.hpp`，目录是命名空间、文件是
+  rosidl 的 snake_case 写法，见 `docs/08-type-model.md` §3.2），
+  所以 include 根仍是生成目录，消费者写 `#include "sensor_msgs/msg/imu.hpp"`。
+  `INSTALL_HEADERS` 按**命名空间目录**安装（`install(DIRECTORY …/sensor_msgs/msg DESTINATION
+  include/sensor_msgs/msg)`），只装调用方列出的那几个目录：生成目录里还有 import 闭包的别的包的
+  头，按整目录安装会把同一个文件装进两个 .deb。不传该参数的目标不装任何生成头（默认行为与旧版一致）。
 - 除 `<stem>_types.cc` 外，每个输入还产出一份 `<stem>_type_support.cc`（该输入的每个结构体一张
   `astra::typesupport::IdlTypeSupportOps` 表，见 `docs/design/astra_typesupport.md` §9.10）。
   它**只在 `TYPE_SUPPORT_BRIDGE` 打开时**编进目标：那是唯一实例化 XCDR1 码器的 TU，因此也把
@@ -986,7 +995,7 @@ IDL 类型要**成为**一个真实 DDS 类型，只差一份 `dds_topic_descrip
 
 | 方面 | `idl_msgs_gen` | `idlc -l c` |
 |---|---|---|
-| 产物 | `<full::name>.hpp`（每类型）+ `<stem>_types.cc`（每输入） | `<stem>.h` / `<stem>.c`（每输入） |
+| 产物 | `<ns>/<snake_case>.hpp`（每类型）+ `<stem>_types.cc`（每输入） | `<stem>.h` / `<stem>.c`（每输入） |
 | 落在哪 | `<gen_dir>/` | `<gen_dir>/dds/` |
 | 谁编进目标 | `astra_generate_idl_types()` 加 `.cc` | 同函数加 `.c`（需要 C 编译器） |
 | 描述符符号 | 生成器**算**出名字并声明 | 由 idlc 定义（C 符号被拍平） |

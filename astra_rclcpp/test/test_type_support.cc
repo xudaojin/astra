@@ -29,9 +29,9 @@
 #include <type_traits>
 
 #include "astra/typesupport/idl_type_support_bridge.hpp"
-#include "astra_test_rclcpp_adl_HandHooked.hpp"
-#include "astra_test_rclcpp_adl_NotRegistered.hpp"
-#include "astra_test_rclcpp_v1_VehicleState.hpp"
+#include "astra/test/rclcpp/adl/hand_hooked.hpp"
+#include "astra/test/rclcpp/adl/not_registered.hpp"
+#include "astra/test/rclcpp/v1/vehicle_state.hpp"
 #include "rclcpp_test_support.hpp"
 
 // The hook an application provides for a type of its own: an overload in the type's

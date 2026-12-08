@@ -52,7 +52,7 @@
 // The generated structs of idl/graph.idl (astra.graph.msg): the C++ types of the
 // channel. Two headers, one per struct, so a consumer of NodeState does not have to
 // know where the generator put Endpoint.
-#include "astra_graph_msg_NodeState.hpp"
+#include "astra/graph/msg/node_state.hpp"
 
 namespace astra
 {

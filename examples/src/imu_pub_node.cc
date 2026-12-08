@@ -46,9 +46,9 @@
 #include <functional>
 #include <memory>
 
-// 一个类型一个头：全限定名的 :: 换成 _（docs/09-type-registry.md）。
-#include "builtin_interfaces_msg_Time.hpp"
-#include "sensor_msgs_msg_Imu.hpp"
+// 一个类型一个头：命名空间路径 + rosidl 的 snake_case 文件名（docs/08-type-model.md §3.2）。
+#include "builtin_interfaces/msg/time.hpp"
+#include "sensor_msgs/msg/imu.hpp"
 
 namespace
 {

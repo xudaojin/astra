@@ -37,7 +37,7 @@
 #include <functional>
 #include <memory>
 
-#include "sensor_msgs_msg_Imu.hpp"
+#include "sensor_msgs/msg/imu.hpp"
 
 namespace
 {

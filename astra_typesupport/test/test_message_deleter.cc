@@ -30,7 +30,7 @@
 #include "astra/typesupport/idl_type_support_bridge.hpp"
 #include "astra/typesupport/type_support.hpp"
 
-#include "astra_msg_v1_VehicleState.hpp"
+#include "astra/msg/v1/vehicle_state.hpp"
 
 // The messages under test are the IDL generated aggregate of
 // test/idl/vehicle_state.idl, reached through the TypeSupportPtr adapter of

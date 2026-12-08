@@ -58,7 +58,7 @@
 #include "astra/rmw/subscription.hpp"
 #include "astra/rmw/types.hpp"
 #include "astra/typesupport/idl_type_support.hpp"
-#include "astra_rmw_test_fd_Report.hpp"
+#include "astra/rmw_test/fd/report.hpp"
 
 namespace
 {

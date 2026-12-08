@@ -74,8 +74,8 @@ cmake --build build -j
 | 头文件级依赖 | 头文件依赖在 ELF 里没有痕迹，用脚本里的 `RUNTIME_DEPENDS` 表显式声明。当前内容：`astra-tools` → `astra-rclpy`（纯 Python 模块没有 `DT_NEEDED`），以及五个消息包的类型层面依赖（见下） |
 | 外部 `-dev` 包 | 脚本里的 `BUILD_DEPENDS` 表，当前为空：protobuf 退场后（docs/03 D22）没有任何 astra 包再需要外部 `-dev` 包 |
 
-消息包的 `Depends` 必须**手写**，因为类型依赖落在头文件上而不是 ELF 上：`std_msgs_msg_Header.hpp`
-include 了 `builtin_interfaces_msg_Time.hpp`，但 `libastra_common_interfaces__std_msgs.so` 里没有
+消息包的 `Depends` 必须**手写**，因为类型依赖落在头文件上而不是 ELF 上：`std_msgs/msg/header.hpp`
+include 了 `builtin_interfaces/msg/time.hpp`，但 `libastra_common_interfaces__std_msgs.so` 里没有
 一个 `DT_NEEDED` 指向 builtin 的库。`RUNTIME_DEPENDS` 如实表达这条链：
 
     astra-std-msgs      → astra-builtin-interfaces

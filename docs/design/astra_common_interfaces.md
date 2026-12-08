@@ -136,14 +136,15 @@ IDL 的 module 逐字映射成 C++ 命名空间，所以四层名字同一个：
 | 层 | `Header` 的写法 |
 |---|---|
 | IDL / DDS 类型名（`m_typename`、`TypeSupport<T>::TypeName()`） | `std_msgs::msg::Header` |
-| C++ 类型 | `std_msgs::msg::Header`（生成头 `std_msgs_msg_Header.hpp`） |
+| C++ 类型 | `std_msgs::msg::Header`（生成头 `std_msgs/msg/header.hpp`） |
 | C 符号（idlc 产出） | `std_msgs_msg_Header_desc`，在生成头里以 `extern "C"` 声明于同一命名空间内 |
 | CMake 目标（树内别名 / 安装导出名） | `astra::std_msgs` |
 | 类型注册表 | `<prefix>/share/astra/types/std_msgs/index.json` |
-| 生成头安装位置 | `<prefix>/include/std_msgs_msg_Header.hpp`（平铺，30/33/27/8/2 个） |
+| 生成头安装位置 | `<prefix>/include/std_msgs/msg/header.hpp`（按命名空间分层，30/33/27/8/2 个） |
 
-生成头的名字 = IDL 模块路径压平 + 消息名，例如 `builtin_interfaces_msg_Time.hpp`、
-`geometry_msgs_msg_PoseWithCovariance.hpp`。**没有手写的 package.hpp**：以前的
+生成头的路径是**命名空间目录 + rosidl 的 snake_case 文件名**（`docs/08-type-model.md` §3.2），例如
+`builtin_interfaces/msg/time.hpp`、`geometry_msgs/msg/pose_with_covariance.hpp`（规则与理由见
+`docs/08-type-model.md` §3.2）。**没有手写的 package.hpp**：以前的
 `astra::std_msgs::package_name()` 只用来避免在工具里写死注册表目录名，现在目录名就是
 包名（`std_msgs`），测试与工具直接用这个名字，少一层间接。
 
@@ -173,7 +174,7 @@ CMake 目标的形状：目录一个、包五个，所以原型是 `astra_add_mo
   | 属性 | 被谁用 | 为什么 |
   |---|---|---|
   | `ASTRA_IDL_INCLUDE_DIRS` | `idl_msgs_gen` **与** `idlc` 的 `-I` | 两个工具的预处理都要找到被 import 的 `.idl`（这里含模块根） |
-  | `ASTRA_IDL_HEADER_DIRS` | 本目标 `PUBLIC`（`BUILD_INTERFACE`） | 生成的 `Header.hpp` include 生成器写出的 `builtin_interfaces_msg_Time.hpp` |
+  | `ASTRA_IDL_HEADER_DIRS` | 本目标 `PUBLIC`（`BUILD_INTERFACE`） | 生成的 `std_msgs/msg/header.hpp` include 生成器写出的 `builtin_interfaces/msg/time.hpp` |
   | `ASTRA_IDL_DDS_DIRS` | 本目标 `SYSTEM PRIVATE` | `idlc` 为 `std_msgs/msg/Header.idl` 写的 `.c` 里 include 的是 `"builtin_interfaces/msg/Time.h"` |
 
   另外 `IDL_DEPENDS` 会 `target_link_libraries(... PUBLIC <dep>)`（被 import 类型的描述符与
@@ -203,12 +204,15 @@ CMake 目标的形状：目录一个、包五个，所以原型是 `astra_add_mo
         PACKAGE <package>              # share/astra/types/<package>/
         INSTALL_REGISTRY
         REGISTRY_COMPONENT astra_<package>
+        INSTALL_HEADERS <package>/msg  # 本包自己的那一级命名空间目录
+        HEADER_COMPONENT astra_<package>
         TYPE_SUPPORT_BRIDGE)
 
 一次调用产出四样东西（都挂在同一个目标上）：
 
-1. **C++ 类型 + schema 表**：每个输入 .idl 一个 `<stem>_types.cc`，每个类型一个
-   `<module>_msg_<Type>.hpp`（同一目录还会生成 import 闭包里的别的包的头，它们**不安装**）；
+1. **C++ 类型 + schema 表**：每个输入 .idl 一个 `<stem>_types.cc`，每个类型一个头，路径是它的
+   IDL 名字（`<package>/msg/<snake_case>.hpp`；同一目录树还会生成 import 闭包里的别的包的头，
+   它们**不安装**）；
 2. **TypeSupportPtr 桥**：每个输入一个 `<stem>_type_support.cc`（`TYPE_SUPPORT_BRIDGE`，
    `docs/design/astra_typesupport.md` §9.10），没有它 `type_support_of<T>()` 链接不上；
 3. **DDS 描述符**：`idlc -l c` 的 `dds/<stem>.c`，`m_typename` 是 IDL 全限定名。
@@ -221,11 +225,12 @@ CMake 目标的形状：目录一个、包五个，所以原型是 `astra_add_mo
 安装（`COMPONENT astra_<package>`，即该包的 .deb）：
 
     <prefix>/lib/libastra_common_interfaces__<package>.so
-    <prefix>/include/<package>_msg_*.hpp        # 只有本包自己的类型
+    <prefix>/include/<package>/msg/*.hpp        # 只有本包自己的类型
     <prefix>/share/astra/types/<package>/       # 只有本包声明的类型
 
-生成头的安装表**从 `msg/*.idl` 的文件名推导**（`<package>_msg_<stem>.hpp`）而不是从生成目录
-glob：那个目录里还有 import 闭包的别的包的头，glob 会把同一个头装进两个 .deb。链接接口与
+生成头按**目录**安装（`INSTALL_HEADERS <package>/msg`，即在 prefix 里保留 `include/<package>/msg/`
+这一级），而不是把整个生成目录装进去：那个目录里还有 import 闭包的别的包的头，整目录安装会把同一个头
+装进两个 .deb。链接接口与
 include 接口同样把生成目录与 vendored Cyclone 路径摘掉（`astra_parameters` 是同一做法的先例），
 否则装出来的 `astraTargets.cmake` 会写上构建机的路径、并让 `find_package(astra)` 去解析一个
 消费方看不到的 vendored 目标。
@@ -257,7 +262,7 @@ std/geometry/builtin 类型吗？没有——但它的**生成头**要 include �
     astra_nav_msgs      → astra-std-msgs, astra-geometry-msgs, astra-builtin-interfaces
 
 反证（§7 最后一条）：只装 `astra-std-msgs` 不装 `astra-builtin-interfaces` 时，
-`std_msgs_msg_Header.hpp` 的 `#include "builtin_interfaces_msg_Time.hpp"` 找不到文件，
+`std_msgs/msg/header.hpp` 的 `#include "builtin_interfaces/msg/time.hpp"` 找不到文件，
 **配置成功、编译失败**。
 
 ## 7. 测试
@@ -288,7 +293,7 @@ std/geometry/builtin 类型吗？没有——但它的**生成头**要 include �
 
 1. **四个成员名带尾部下划线**（§2.3）。这是 Cyclone IDL 编译器的硬限制（ROS 2 自己的 .idl
    同样被拒），修法只有改上游编译器或改名字；线上字节不受影响。
-2. **不安装 .idl**：消费者能 `#include "std_msgs_msg_Header.hpp"`，但无法在自己的 .idl 里写
+2. **不安装 .idl**：消费者能 `#include "std_msgs/msg/header.hpp"`，但无法在自己的 .idl 里写
    ``#include "std_msgs/msg/Header.idl"` 并引用 `std_msgs::msg::Header`（那需要把这 100 个
    .idl 装到 `share/astra/idl/`）。要做的话，安装一份 `<prefix>/share/astra/idl/` 并在
    `astraConfig.cmake` 里把它加进 `INCLUDE_DIRS` 即可，生成本身不用改。

@@ -36,9 +36,9 @@
 #include "astra/rmw/participant.hpp"
 #include "astra/rmw/types.hpp"
 // One generated header per type of the fixture .idl; the two sample shapes need four.
-#include "astra_rmw_test_fd_Frame.hpp"
-#include "astra_rmw_test_fd_Report.hpp"
-#include "astra_rmw_test_fd_Vec2.hpp"
+#include "astra/rmw_test/fd/frame.hpp"
+#include "astra/rmw_test/fd/report.hpp"
+#include "astra/rmw_test/fd/vec2.hpp"
 
 namespace astra
 {

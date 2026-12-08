@@ -13,15 +13,31 @@ include(GNUInstallDirs)
 #
 # astra_generate_idl_types(TARGET <target>
 #                          IDLS <a.idl> [<b.idl> ...]
-#                          [INCLUDE_DIRS <dir> ...])
+#                          [INCLUDE_DIRS <dir> ...]
+#                          [INSTALL_HEADERS <tree-dir> ...]
+#                          [HEADER_COMPONENT <component>])
 #
 # Runs idl_msgs_gen over every .idl listed in IDLS, inside the build tree:
-#   * one header per type                      <full::name>.hpp
+#   * one header per type, at the path of the type's IDL name
+#                                              <ns>/<snake_case>.hpp
+#                                              (sensor_msgs::msg::Imu ->
+#                                               sensor_msgs/msg/imu.hpp)
+#     The file name is the rosidl snake_case spelling of the type name, i.e. the
+#     name ROS 2 gives the header of the same type.
 #   * one schema table per input .idl file     <stem>_types.cc
 #   * the type registry                        types/index.json
 #                                              types/<stem>/<full::name>.json
 # then adds the .cc files to <target> and puts the generation directory on the
 # target's include path (PUBLIC, so consumers of a generated header find it).
+#
+# INSTALL_HEADERS names the directories of that generation tree whose headers this
+# target installs, each one being a namespace directory such as "sensor_msgs/msg".
+# They are installed with their layout preserved, so a consumer of the prefix writes
+# #include "sensor_msgs/msg/imu.hpp" against <prefix>/include (HEADER_COMPONENT is
+# the install COMPONENT they ship in, astra_idl unless given). Only the directories
+# listed are installed: the generation directory of one call also holds the headers
+# of the packages it imports, and installing those would put the same file in two
+# .debs. Without INSTALL_HEADERS the target installs no generated header.
 #
 # The registry of docs/09-type-registry.md is installed into
 # ${CMAKE_INSTALL_DATADIR}/astra/types of the install prefix (COMPONENT astra_idl, or the
@@ -78,7 +94,8 @@ include(GNUInstallDirs)
 # table live in that library) and orders the two generation steps with add_dependencies.
 function(astra_generate_idl_types)
     cmake_parse_arguments(ARG "INSTALL_REGISTRY;TYPE_SUPPORT_BRIDGE"
-        "TARGET;PACKAGE;REGISTRY_COMPONENT" "IDLS;INCLUDE_DIRS;IDL_DEPENDS" ${ARGN})
+        "TARGET;PACKAGE;REGISTRY_COMPONENT;HEADER_COMPONENT"
+        "IDLS;INCLUDE_DIRS;IDL_DEPENDS;INSTALL_HEADERS" ${ARGN})
 
     if (NOT ARG_TARGET)
         message(FATAL_ERROR "astra_generate_idl_types: TARGET is required")
@@ -233,6 +250,20 @@ function(astra_generate_idl_types)
         install(DIRECTORY "${_gen_dir}/types/"
             DESTINATION "${CMAKE_INSTALL_DATADIR}/astra/types/${ARG_PACKAGE}"
             COMPONENT ${ARG_REGISTRY_COMPONENT})
+    endif ()
+
+    # The generated headers of the namespace directories this target owns. The layout
+    # of the generation tree is the layout of the prefix: include/<ns>/<snake_case>.hpp
+    # is exactly what the generator wrote to <gen>/<ns>/<snake_case>.hpp.
+    if (ARG_INSTALL_HEADERS)
+        if (NOT ARG_HEADER_COMPONENT)
+            set(ARG_HEADER_COMPONENT astra_idl)
+        endif ()
+        foreach (_directory IN LISTS ARG_INSTALL_HEADERS)
+            install(DIRECTORY "${_gen_dir}/${_directory}/"
+                DESTINATION "${CMAKE_INSTALL_INCLUDEDIR}/${_directory}"
+                COMPONENT ${ARG_HEADER_COMPONENT})
+        endforeach ()
     endif ()
 
     target_sources(${ARG_TARGET} PRIVATE ${_idl_sources})

@@ -98,6 +98,39 @@ D23 之前这条还有一条**硬**理由：运行时那个类型擦除的接口
 - **用户可见的破坏性变化**：message.set_x(...) 变成 msg.x = ...。这是 D18 已承认的成本，
   examples 与文档在 S5 统一改写。
 
+### 3.2 头文件命名：命名空间路径 + rosidl 的 snake_case 文件名
+
+一个类型一个头。**目录部分是类型的命名空间（每一段一级目录）**，**文件名是类型名的
+`snake_case` 写法**，与 ROS 2 给同一个类型生成的头文件名逐字一致。
+
+| IDL 类型 | 生成头 |
+|---|---|
+| `sensor_msgs::msg::Imu` | `sensor_msgs/msg/imu.hpp` |
+| `std_msgs::msg::Header` | `std_msgs/msg/header.hpp` |
+| `std_msgs::msg::UInt64MultiArray` | `std_msgs/msg/u_int64_multi_array.hpp` |
+| `sensor_msgs::msg::PointCloud2` | `sensor_msgs/msg/point_cloud2.hpp` |
+| `sensor_msgs::msg::NavSatFix` | `sensor_msgs/msg/nav_sat_fix.hpp` |
+| `astra::demo::strings::String` | `astra/demo/strings/string.hpp` |
+| `aos::status::msg::StatusSnapshot` | `aos/status/msg/status_snapshot.hpp` |
+
+转换规则就是 rosidl 的 `convert_camel_case_to_lower_case_underscore`，两步正则加小写：
+
+    re.sub("(.)([A-Z][a-z]+)", r"\1_\2", value)    # 词首的大写字母前插下划线
+    re.sub("([a-z0-9])([A-Z])", r"\1_\2", value)   # 小写/数字后的大写字母前插下划线
+    value.lower()
+
+两处容易写错的就在这里：`UInt64MultiArray` → `u_int64_multi_array`（`U` 与 `Int64` 是两个词），
+`PointCloud2` → `point_cloud2`（数字不开新词）。规则由 `astra_idl.idl_header_name` 用表格钉住。
+
+- 消费者写的就是它要的类型：`#include "sensor_msgs/msg/imu.hpp"`。include 根仍是**生成目录**
+  （构建树里 `ASTRA_IDL_HEADER_DIRS`，安装后是 `<prefix>/include`），不额外加一层前缀；
+  从 ROS 2 移植的程序，`#include` 一行可以逐字照抄。
+- 生成头之间的 `#include` 走同一个函数（`header_name_of()`），所以成员类型的头自动跟着改名，
+  没有任何手写的 include 串。
+- 头文件守卫仍按拍平名生成（`ASTRA_SENSOR_MSGS_MSG_IMU_HPP_`）：它与文件路径无关，只保证唯一。
+- **不跟着变的**：`<stem>_types.cc`、`<stem>_type_support.cc`、类型注册表 `types/*.json`、
+  `dds/` 下 idlc 写的 C 头（`<stem>.h`）。它们是编译单元/数据文件，不是用户 include 的路径。
+
 ## 4. 类型名与类型信息
 
 - type_name = IDL 全限定名（:: 分隔），与 DDS Topics 的命名习惯一致。

@@ -29,7 +29,7 @@
 #include "astra/typesupport/idl_type_support_bridge.hpp"
 #include "astra/typesupport/type_support.hpp"
 
-#include "astra_msg_v1_VehicleState.hpp"
+#include "astra/msg/v1/vehicle_state.hpp"
 
 // The TypeSupportPtr adapter of an IDL generated type
 // (docs/design/astra_typesupport.md §9.10): every entity of astra_rcl and astra_rclcpp

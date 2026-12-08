@@ -45,8 +45,8 @@
 #include <vector>
 
 #include "astra/typesupport/idl_type_support.hpp"
-#include "astra_tools_test_Device.hpp"
-#include "astra_tools_test_Sample.hpp"
+#include "astra/tools/test/device.hpp"
+#include "astra/tools/test/sample.hpp"
 
 namespace
 {

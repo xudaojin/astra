@@ -72,11 +72,11 @@ namespace
 
 } // namespace
 
-#include "geometry_msgs_msg_PoseWithCovariance.hpp"
-#include "geometry_msgs_msg_TwistWithCovariance.hpp"
-#include "nav_msgs_msg_Odometry.hpp"
-#include "nav_msgs_msg_Path.hpp"
-#include "std_msgs_msg_Header.hpp"
+#include "geometry_msgs/msg/pose_with_covariance.hpp"
+#include "geometry_msgs/msg/twist_with_covariance.hpp"
+#include "nav_msgs/msg/odometry.hpp"
+#include "nav_msgs/msg/path.hpp"
+#include "std_msgs/msg/header.hpp"
 
 // The nested types of Odometry are the imported geometry_msgs ones, not copies.
 static_assert(std::is_same<decltype(nav_msgs::msg::Odometry::pose), geometry_msgs::msg::PoseWithCovariance>::value,

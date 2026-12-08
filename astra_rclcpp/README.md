@@ -23,7 +23,7 @@ auto other = astra::rclcpp::Node::make_shared("vehicle_node");
 ```cpp
 #include <astra/rclcpp/rclcpp.hpp>
 #include <memory>
-#include "astra_msg_VehicleState.hpp"
+#include "astra/msg/vehicle_state.hpp"
 
 class VehicleNode : public astra::Node
 {
@@ -57,7 +57,8 @@ int main(int argc, char** argv)
 完整版（带订阅与事件循环）见 §4：那段与 `examples/readme_example.cc` **逐字一致**，由
 CTest 用例 `examples.readme_snippet` 编译并运行，所以文档里的示例不会随实现漂移。
 消息 `astra::msg::VehicleState` 来自 examples/idl/vehicle_state.idl（`module astra { module msg {` → C++
-namespace `astra::msg`），生成头是 `astra_msg_VehicleState.hpp`（全限定名的 `::` 换成 `_`）。
+namespace `astra::msg`），生成头是 `astra/msg/vehicle_state.hpp`（命名空间路径 + rosidl 的
+snake_case 文件名，`docs/08-type-model.md` §3.2）。
 
 ## 3. 头文件
 
@@ -89,7 +90,7 @@ namespace `astra::msg`），生成头是 `astra_msg_VehicleState.hpp`（全限�
 #include <functional>
 #include <memory>
 
-#include "astra_msg_VehicleState.hpp"
+#include "astra/msg/vehicle_state.hpp"
 
 class VehicleNode : public astra::Node
 {

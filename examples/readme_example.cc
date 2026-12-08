@@ -26,7 +26,7 @@
 #include <functional>
 #include <memory>
 
-#include "astra_msg_VehicleState.hpp"
+#include "astra/msg/vehicle_state.hpp"
 
 class VehicleNode : public astra::Node
 {
