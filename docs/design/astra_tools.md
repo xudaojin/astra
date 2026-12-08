@@ -16,7 +16,7 @@
 3. **echo 默认输出解码后的 YAML（对标 `ros2 topic echo`）**：类型来自**安装的类型注册表**
    （`docs/09-type-registry.md`），解码器是 schema 驱动的 XCDR1（`docs/08-type-model.md` §5）。
    原始字节只在 `--raw` 下打印（ROS 2 也有 `--raw`），**找不到类型绝不静默回落成字节**。
-4. **机器可读**：`--json` 输出单一 JSON 对象（两个流式命令例外：`echo` 每帧一行、`hz` 每窗口每 topic 一行，
+4. **机器可读**：`--json` 输出单一 JSON 对象（两个流式命令例外：`echo` 每帧一行、`hz` 每行每 topic 一行，
    都是 NDJSON），stdout 只放记录（§4.3）。
 5. **不挂死**：任何"域里没有"的情况都在 `--timeout-ms` 内给出空结果或明确错误，退出码区分用法错误与运行时失败（§5）。
 6. **只有一份实现**：原本用 C++ 写的两个 CLI 已删除，行为在 Python 里重写了一次；S6-2 又把失去二进制
@@ -75,7 +75,7 @@
 | `info <topic>` | 一个 topic 的类型、schema、端点计数与端点明细（GUID + 业务类型） | — |
 | `type <topic>...` | 每个 topic 的业务类型名，一行一个（`--json` 逐个 topic 一条记录） | — |
 | `echo <topic>` | **解码后的消息，默认 YAML**；`--raw` 打信封 + 字节 | `--count N`、`--raw`、`--field PATH`、`--yaml`/`--json`、`--no-arrived` |
-| `hz <topic>...` | **持续**订阅并统计到达速率（avg/min/max + 窗口内样本数）：每 `--window-ms` 给**每个 topic 打一行**，`Ctrl-C` 安静退出（码 0）；没有数据（或图上还没有该 topic）时每窗口一行 `no new message`，**不退出** | `--window-ms N`（默认 1000）、`--count N`（打满 N 个窗口退出，默认不限）、`--json`（NDJSON，一行一个窗口对象）、`--timeout-ms N`（可选失败边界，默认不等超时） |
+| `hz <topic>...` | **持续**订阅并统计到达速率（avg/min/max + 窗口内间隔数）：每 `--interval-ms` 给**每个 topic 打一行**，`Ctrl-C` 安静退出（码 0）；没有数据（或图上还没有该 topic）时每行一条 `no new message`，**不退出** | `--window N`（默认 10000：最近 N 个到达间隔）、`--interval-ms N`（默认 1000：打印节拍）、`--count N`（打满 N 行退出，默认不限）、`--json`（NDJSON，一行一个对象）、`--timeout-ms N`（可选失败边界，默认不等超时） |
 
 `<topic>` 允许省略前导 `/`（`vehicle/state` 等价于 `/vehicle/state`），与 astra_rcl 的规范化规则一致。
 
@@ -86,9 +86,9 @@ astra topic type /vehicle/state /vehicle/odom             # 一行一个类型�
 astra topic echo /vehicle/state --count 5                 # 解码后的 YAML
 astra topic echo /vehicle/state --count 1 --field device.model
 astra topic echo /vehicle/state --count 1 --raw           # 信封 + 前 32 字节 hex
-astra topic hz /vehicle/state /vehicle/odom --window-ms 2000   # Ctrl-C 结束
-astra topic hz /vehicle/state --count 3 --window-ms 500        # 打 3 个窗口后退出
-astra topic hz /vehicle/state --json | jq -c '{rate_hz,samples}'  # NDJSON 流式消费
+astra topic hz /vehicle/state /vehicle/odom --window 2000      # 最近 2000 个间隔，Ctrl-C 结束
+astra topic hz /vehicle/state --count 3 --interval-ms 500      # 每 500 ms 一行，打 3 行后退出
+astra topic hz /vehicle/state --json | jq -c '{rate_hz,samples,window}'  # NDJSON 流式消费
 ```
 
 **echo 的两种视图**：
@@ -119,79 +119,117 @@ payload bytes instead (installed types: astra::tools::test::Sample, ...)
 
 解码单帧失败（字节不是该类型的合法编码）**只对该帧告警并继续**，其余帧照常打印。
 
-#### 2.1.1 `hz`：持续窗口
+#### 2.1.1 `hz`：样本窗口 + 独立打印节拍
 
-`hz` 是**持续命令**（`ros2 topic hz` 的形状）：每个 topic 建**一个长生命周期的字节级订阅**（§3.6），
-循环里非阻塞取样本、按 `--window-ms` 结算，每个窗口给每个 topic 打一行；**表头只打一次**。
-读者在整个命令里只有一份：不每窗口重建，所以窗口边界上不丢样本。
+`hz` 是**持续命令**（`ros2 topic hz` 的形状），但两件事是**分开的两个时钟**：
+
+| 时钟 | 选项 | 作用 |
+| --- | --- | --- |
+| **窗口** | `--window N`（默认 10000） | 每个 topic 保留**最近 N 个到达间隔**（`deque(maxlen=N)`）；速率、MIN/MAX、平均/最小/最大间隔都从这 N 个间隔算 |
+| **打印节拍** | `--interval-ms MS`（默认 1000） | 每 MS 毫秒给**每个 topic 打一行**，用那一刻窗口里的样本；与窗口大小无关 |
+
+两个时钟都不影响取样：每个 topic 建**一个长生命周期的字节级订阅**（§3.6），循环里每 2 ms 取一次样本，
+每取一帧就记下"距上一帧的间隔"塞进窗口。所以行边界上不丢帧，也不会出现"一行只有一个样本却报出精度"——
+窗口的单位是**样本数**，不是时长（这是 `ros2 topic hz` 的窗口语义，本节末尾逐条对照）。
+
+`--window` 必须是**正整数**：`0`、`-5`、`abc` 都是用法错误（退码 2，stderr 说
+`window must be a positive integer`）；`--interval-ms` 同理（`interval must be a positive integer`）。
 
 **退出只有四种情况**：
 
 | 情况 | 退出码 |
 | --- | --- |
 | `Ctrl-C`（SIGINT） | 0：安静退出，不打 traceback；第二下 Ctrl-C 只是再置一次标志（幂等），不会打断清理 |
-| `--count N` 打满 N 个**窗口** | 0（多个 topic 时一个窗口仍是每 topic 一行，N 按窗口计，不按行计） |
+| `--count N` 打满 N **行** | 0（多个 topic 时一行仍是每 topic 一行，N 按行计，不按 topic 计） |
 | 用法/参数错误 | 2 |
 | **显式**给了 `--timeout-ms`，且有 topic 到该时长**一帧都没收到** | 1：stderr 指出是哪个 topic、过了多少毫秒 |
 
-**默认一直等**：不给 `--count` 就一直打窗口行；不给 `--timeout-ms` 就**没有上限**。
+**默认一直跑**：不给 `--count` 就一直打行；不给 `--timeout-ms` 就**没有上限**。
 `--timeout-ms` 因此在 `hz` 上是"可选的失败边界"，不是默认预算（其他命令仍是默认 2000 ms，§3.4）。
 
 **没有数据 = 一行结论，不是失败**：
 
 | 情形 | 人类可读输出（行尾） | NDJSON |
 | --- | --- | --- |
-| topic 存在，这个窗口没有样本 | `no new message` | `"samples": 0`、`"status": "no_new_message"`；速率字段保留**上一个有样本窗口**的值 |
-| type/schema 还查不到（图上没有该 topic，或端点还没报身份） | `no new message (waiting for /t to appear)` | 同上，此时 `type_name` 是 `""` |
+| topic 存在，这一行没有新样本 | `no new message` | `"status": "no_new_message"`；速率与 `samples` **保留窗口里的值**（不清零，见下） |
+| type/schema 还查不到（图上没有该 topic，或端点还没报身份） | `no new message (waiting for /t to appear)` | 同上，`type_name` 为 `""`，`samples` 为 0（窗口里还没有间隔） |
 
-命令在窗口内**每 50 ms 轮询一次图**：topic 一出现就地建订阅、当窗口即开始测量，
-所以"先起 hz、后起发布者"不会白丢一个窗口。连续多个空窗口**不会**让命令退出——
+命令**每 50 ms 轮询一次图**：topic 一出现就地建订阅、当行即开始测量，
+所以"先起 hz、后起发布者"不会白丢一次打印。连续多行没有数据**不会**让命令退出——
 "这个 topic 到底有没有数据"本身就是这条命令要回答的问题。
-（端点在图上但报不出可用的类型身份时，stderr 只说一次原因，然后照常打窗口行：`hz` 不建读者，也不退出。）
+（端点在图上但报不出可用的类型身份时，stderr 只说一次原因，然后照常打行：`hz` 不建读者，也不退出。）
 
-**一个窗口的统计口径**：记每次取样的时刻，`span = 最后一帧 - 第一帧`，
-`rate(avg) = (样本数-1)/span`，`rate(min) = 1/max_interval`，`rate(max) = 1/min_interval`，
-`mean_interval_ms = span/(样本数-1)`。少于 2 帧时没有间隔可算，速率如实报 `0.00`。
-**不需要类型知识**：只数到达，从不解码（连类型注册表都不读），但要图上查到的业务类型身份才能建读者（§3.6）。
+**一行里的统计口径**（窗口里存的是**到达间隔**，即相邻两帧的取样本时刻之差）：
 
-20 Hz 的 topic，`--count 3 --window-ms 500`：
+| 字段 | 定义 |
+| --- | --- |
+| `rate_hz` | `1/mean(interval)`，等价于 `间隔数 / 窗口覆盖的时长` |
+| `min_rate_hz` / `max_rate_hz` | `1/max(interval)` / `1/min(interval)`（窗口里最慢/最快的那一帧） |
+| `mean_interval_ms` / `min_interval_ms` / `max_interval_ms` | 窗口内间隔的均值/最小/最大 |
+| `samples`（表里的 `SAMPLES`） | **窗口里的间隔数**，= 消息数 − 1；上限就是 `--window` |
+
+窗口里还没有间隔（只收到一帧）时速率如实报 `0.00`。**不需要类型知识**：只数到达，从不解码
+（连类型注册表都不读），但要图上查到的业务类型身份才能建读者（§3.6）。
+
+**没有新样本的行不清零**：窗口是滑动窗口，一行只是"读一次窗口"，所以 topic 静默之后
+每行仍报窗口里的统计量，只是行尾多了 `no new message`、NDJSON 的 `status` 变成 `no_new_message`。
+"这条 topic 现在有没有数据"由 `status` 回答，不靠把数字改成 0 来回答。
+
+**低频 topic 不会出现假精度**：2 Hz 的 topic 配 `--interval-ms 1000`，窗口一行一行累积
+（1 → 3 → 5 → 7 个间隔……），`MIN/MAX` 因此稳定在真实间隔（500 ms → 2 Hz）附近；
+时间窗做不到这件事——它每行只装 1~2 帧，MIN/MAX 是单次抖动的猜测。
+
+20 Hz 的 topic，`--count 3 --interval-ms 500 --window 50`：
 
 ```text
-TOPIC               RATE (Hz)  MIN (Hz)  MAX (Hz)  SAMPLES  WINDOW (s)
-/astra_tools/codec      19.92     19.32     20.60       10  0.500
-/astra_tools/codec      19.87     19.25     20.37       10  0.500
-/astra_tools/codec      19.90     19.51     20.31       10  0.500
+TOPIC               RATE (Hz)  MIN (Hz)  MAX (Hz)  SAMPLES
+/astra_tools/codec      19.95     19.69     20.10  6
+/astra_tools/codec      19.90     19.69     20.10  16
+/astra_tools/codec      19.92     19.30     20.57  26
 ```
 
-静默的 topic（有 topic、没数据）与图里还没有的 topic（`--count 2 --window-ms 300`）：
+`SAMPLES` 一行一行涨（6 → 16 → 26），封顶在 `--window` 的 50，速率一直是 19.9。
+
+2 Hz 的 topic，`--count 4 --interval-ms 1000`（第一行只有 1 个间隔，是窗口的起步）：
 
 ```text
-TOPIC                RATE (Hz)  MIN (Hz)  MAX (Hz)  SAMPLES  WINDOW (s)
-/astra_tools/silent       0.00      0.00      0.00        0  0.300  no new message
-/no/such/topic            0.00      0.00      0.00        0  0.300  no new message (waiting for /no/such/topic to appear)
+TOPIC              RATE (Hz)  MIN (Hz)  MAX (Hz)  SAMPLES
+/astra_tools/slow       1.99      1.99      1.99  1
+/astra_tools/slow       2.00      1.99      2.00  3
+/astra_tools/slow       2.00      1.99      2.00  5
+/astra_tools/slow       2.00      1.99      2.00  7
 ```
 
-`--json` 是 **NDJSON**：每个窗口每个 topic 一行，字段与单窗口版本一致，外加 `status`；
-`window_ms` 是**配置的窗口长度**：
+静默的 topic（有 topic、没数据）与图里还没有的 topic：
+
+```text
+TOPIC                RATE (Hz)  MIN (Hz)  MAX (Hz)  SAMPLES
+/astra_tools/silent       0.00      0.00      0.00  0  no new message
+/no/such/topic            0.00      0.00      0.00  0  no new message (waiting for /no/such/topic to appear)
+```
+
+`--json` 是 **NDJSON**：每行每个 topic 一个对象。`window` 是**配置的样本窗口上限**，
+`interval_ms` 是**打印节拍**，`samples` 是**窗口里的间隔数**：
 
 ```json
-{"topic": "/astra_tools/codec", "type_name": "astra::tools::test::Sample", "samples": 10, "window_ms": 500,
- "rate_hz": 19.86, "min_rate_hz": 19.36, "max_rate_hz": 20.44, "mean_interval_ms": 50.35,
- "min_interval_ms": 48.92, "max_interval_ms": 52.16, "status": "ok"}
+{"topic": "/astra_tools/codec", "type_name": "astra::tools::test::Sample", "samples": 16, "window": 50, "interval_ms": 500,
+ "rate_hz": 19.915396929313903, "min_rate_hz": 19.226024839408858, "max_rate_hz": 20.188184158634712,
+ "mean_interval_ms": 50.2124061875, "min_interval_ms": 49.533924999999996, "max_interval_ms": 52.012832, "status": "ok"}
 ```
 
-**与 `ros2 topic hz` 的差异**：
+**与 `ros2 topic hz` 的逐条对照**：
 
 | 维度 | `ros2 topic hz <t>` | `astra topic hz <t>...` |
 | --- | --- | --- |
-| 默认行为 | 持续刷新一行，Ctrl-C 退出 | 相同：每 `--window-ms` 每个 topic 一行，Ctrl-C 安静退出（码 0） |
-| 窗口 | 最近 N 条消息的滑动窗口 | `--window-ms` 的**时间窗**（默认 1000 ms） |
-| 统计量 | 只有平均速率 | avg/min/max + 样本数 + 窗口长度 + 平均/最小/最大间隔 |
-| 多 topic | 一次一个 | 一次多个，每窗口每个 topic 一行 |
-| 脚本化终止 | 无（只能 Ctrl-C / `timeout`） | `--count N`：打满 N 个窗口退码 0 |
-| 机器可读 | 无 | `--json` → NDJSON，一行一个窗口对象，带 `status` |
-| 没有数据 | 一直等，什么都不打 | 每窗口一行 `no new message`（`samples: 0`），也不退出 |
-| 图里还没有该 topic | 无限等（没有任何输出） | 每窗口一行 `no new message (waiting for …)`，出现即开始测量 |
+| 窗口 | `--window/-w N`：最近 N 条消息的到达间隔（默认 10000） | 相同：`--window/-w N` 个到达间隔（默认 10000），`deque(maxlen=N)` |
+| 打印节拍 | 约每秒一次（距上次打印满 1 s 且仍有新消息才打；没有这个开关） | `--interval-ms`（默认 1000）：固定节拍，**没有新消息也打一行** |
+| 统计量 | 平均速率 + min/max 间隔 + std dev + 窗口条数 | avg/min/max 速率 + 窗口内间隔数（`SAMPLES`）+ 平均/最小/最大间隔 |
+| 多 topic | 一次一个 | 一次多个，每行每个 topic 一行 |
+| 默认行为 | 持续打印，Ctrl-C 退出 | 相同：Ctrl-C 安静退出（码 0） |
+| 没有数据 | 什么都不打，一直等 | 每行一条 `no new message`（`samples` 保留），也不退出 |
+| 图里还没有该 topic | 无限等（没有任何输出） | 每行 `no new message (waiting for …)`，出现即开始测量 |
+| 脚本化终止 | 无（只能 Ctrl-C / `timeout`） | `--count N`：打满 N 行退码 0 |
+| 机器可读 | 无 | `--json` → NDJSON，一行一个对象，带 `status` |
 | 失败边界 | 无 | 只有显式 `--timeout-ms` 能把"一直等"变成"退 1 + 说明"，默认没有上限 |
 
 ### 2.2 `astra node`
@@ -361,11 +399,11 @@ schema 与发布方不一致，静默跳过会把它变成一份缺节点的清�
 | `topic info` / `echo` / `hz` / `node info` / `kill` | 轮询到"目标出现"或超时，出现过就立刻返回 |
 | 轮询间隔 | 50 ms（图查询）；2 ms（取样本） |
 | `echo` | 订阅建立后没有总超时：它是流式命令，靠 `--count` 或 Ctrl-C 结束 |
-| `hz` | **不等超时**：topic 没出现就一直等；每个 `--window-ms` 结算一次，靠 `--count` 或 Ctrl-C 结束。只有显式给了 `--timeout-ms` 才有失败边界（§2.1.1） |
+| `hz` | **不等超时**：topic 没出现就一直等；每 `--interval-ms` 打一行（窗口是最近 `--window` 个到达间隔），靠 `--count` 或 Ctrl-C 结束。只有显式给了 `--timeout-ms` 才有失败边界（§2.1.1） |
 
 "域里没有"从不表现为挂死：`list` 打印空表（退出码 0），`info/echo/node info/kill` 打印
 明确错误（退出码 1），见 §5。`hz` 是唯一的例外，因为它的答案本身就是"在等"：topic 不在图里、
-或这一窗口没有数据，都是**每窗口一行结论**（`no new message`），退码仍是 0（§2.1.1）。
+或这一行没有新样本，都是**每行一条结论**（`no new message`），退码仍是 0（§2.1.1）。
 
 **daemon 在跑时的差别**（§3.8.4）：`list` 不再轮询到 `--timeout-ms`，而是直接回答 daemon 的
 快照（那是 150 ms 内的图，比"等两秒再打印"更准）；`info/type/node info` 的等待变成"每 50 ms 问一次
@@ -388,7 +426,7 @@ daemon，目标出现就返回"。`--timeout-ms` 的语义（等多久、超时�
   别的类型的样本会被丢弃并计数，不会送进解码器；
 - 取样本拿到信封（type_name/schema/seq/stamp）+ payload 字节，不调用反序列化；
 - `echo` 的解码在拿到字节之后：`registry` 查 schema，`codec.decode_payload()` 解成 dict，`yamlprint` 打印；
-  `hz` 只数到达，从不解码（它连类型注册表都不读），且读者在整条命令里只有一份：窗口之间不重建，所以不丢样本；
+  `hz` 只数到达，从不解码（它连类型注册表都不读），且读者在整条命令里只有一份：行与行之间不重建，所以不丢样本；
 - QoS 固定 `keep_last(100) + reliable + volatile`（在 astra_rclpy 里就是一个整数 depth `100`）——与默认发布端 QoS 相容，
   也和 `/astra/discovery_info` 的信道 profile 一致；工具不提供 QoS 选项（YAGNI）。
 
@@ -591,19 +629,19 @@ note: null
     hex      : <该帧的 XCDR1 字节，逐字节空格分隔>
 ```
 
-`hz` 是**持续的表**：表头只打一次，之后每窗口每个 topic 一行；数值列右对齐，列宽取自表头与 topic 名
-（整个运行期间不变，第 N 个窗口的列与第 1 个对齐）；没有样本的窗口在行末加 `no new message`
-（图上还没有该 topic 时是 `no new message (waiting for … to appear)`，§2.1.1）：
+`hz` 是**持续的表**：表头只打一次，之后每行每个 topic 一行；数值列右对齐，列宽取自表头与 topic 名
+（整个运行期间不变，第 N 行的列与第 1 个对齐）；`SAMPLES` 是窗口里的间隔数（§2.1.1）；没有新样本的行
+在行末加 `no new message`（图上还没有该 topic 时是 `no new message (waiting for … to appear)`）：
 
 ```text
-TOPIC               RATE (Hz)  MIN (Hz)  MAX (Hz)  SAMPLES  WINDOW (s)
-/astra_tools/codec      19.84     19.25     20.47        9  0.500
-/astra_tools/silent      0.00      0.00      0.00        0  0.500  no new message
+TOPIC               RATE (Hz)  MIN (Hz)  MAX (Hz)  SAMPLES
+/astra_tools/codec      19.84     19.25     20.47  9
+/astra_tools/silent      0.00      0.00      0.00  0  no new message
 ```
 
 ### 4.2 JSON
 
-`--json` 时**一个命令一个 JSON 对象**（两个流式命令例外：`echo` 每帧一行、`hz` 每窗口每 topic 一行，
+`--json` 时**一个命令一个 JSON 对象**（两个流式命令例外：`echo` 每帧一行、`hz` 每行每 topic 一行，
 都是 NDJSON，便于 `jq -c` 流式处理）：
 
 | 命令 | 形状 |
@@ -612,7 +650,7 @@ TOPIC               RATE (Hz)  MIN (Hz)  MAX (Hz)  SAMPLES  WINDOW (s)
 | `topic info` | `{"name","type_name","schema","publishers","subscribers","qos":null,"endpoints":[{"guid","is_publisher","type_name","schema"}...]}` |
 | `topic echo` | 解码：`{"topic","type_name","schema","seq","stamp","arrived"?,"message"}`；`--raw`：`{...,"bytes","hex"}` |
 | `topic echo --field` | 该值的 JSON |
-| `topic hz` | **NDJSON**：每窗口每 topic 一行 `{"topic","type_name","samples","window_ms","rate_hz","min_rate_hz","max_rate_hz","mean_interval_ms","min_interval_ms","max_interval_ms","status"}`，`status` 是 `ok` 或 `no_new_message`（`--count` 限制窗口数，§2.1.1） |
+| `topic hz` | **NDJSON**：每行每 topic 一个对象 `{"topic","type_name","samples","window","interval_ms","rate_hz","min_rate_hz","max_rate_hz","mean_interval_ms","min_interval_ms","max_interval_ms","status"}`；`window` 是样本窗口上限、`interval_ms` 是打印节拍、`samples` 是窗口里的间隔数，`status` 是 `ok` 或 `no_new_message`（`--count` 限制行数，§2.1.1） |
 | `node list` | `{"nodes":[{"name","pid","host","endpoints","backend","domain"}...]}` |
 | `node info` | `{"name","pid","host","backend","domain","endpoints":[{"topic","type_name","is_publisher"}...]}` |
 | `node kill` | `{"name","pid","host","signal":"SIGTERM","sent":true}` |
@@ -705,7 +743,7 @@ astra_rmw  →  astra_rmw_cyclonedds_cpp / astra_rmw_fastrtps_cpp  →  DDS 实�
 
 | 码 | 含义 | 典型场景 |
 | --- | --- | --- |
-| 0 | 成功（含"空结果"） | `list` 在空域；`echo --count 1` 打满 1 帧；`hz --count 3` 打满 3 个窗口（静默 topic 与"图里还没有"的 `no new message` 行也算）；`hz` 被 Ctrl-C 打断；`kill --yes` 成功发信号 |
+| 0 | 成功（含"空结果"） | `list` 在空域；`echo --count 1` 打满 1 帧；`hz --count 3` 打满 3 行（静默 topic 与"图里还没有"的 `no new message` 行也算）；`hz` 被 Ctrl-C 打断；`kill --yes` 成功发信号 |
 | 1 | 运行时失败 | 后端加载失败、图查询被后端拒绝、目标 topic/节点不存在、注册表里没有该类型、跨主机/无权限/pid 非法、`hz` 显式给了 `--timeout-ms` 却一帧没收到、`kill(2)` 失败 |
 | 2 | 用法错误 | 见 §2.4；也包括 `kill` 没给 `--yes` |
 
@@ -752,7 +790,7 @@ node 用例还要第二个根：心跳类型是 `astra_rclcpp` 的包（`share/a
 | `astra_tools.python_command_line` | 入口本身：`astra --help` 列出 README 的分组与子命令、`--help` 由分组自己的解析器给出、规划中的四个分组退码 2、未知分组/未知子命令/选项位置错都是退码 2（不需要域，窄构建也跑） |
 | `astra_tools.python_yaml` | YAML 渲染：嵌套、序列、引号、null、空容器 |
 | `astra_tools.python_codec_consistency` | **防漂移**：同一 payload，`astra_rclpy.codec` 与 C++ `TypeSupport<T>::Deserialize` 的字段值必须相同 |
-| `astra_tools.python_cli` | `list/info/type/echo(--raw/--field/--json)/hz`（`hz` 与 `type` 都是多 topic；`hz` 还覆盖持续窗口（`--count 3` 恰好 3 行、速率在 20±3）、NDJSON 每行一个对象含 `status`、无 `--timeout-ms` 时 SIGINT 退码 0 且无 traceback、静默 topic 与"图里还没有"的 `no new message` 行、"先起 hz 后起发布者"会自动开始测量、topic 静默后仍保留上次统计、显式 `--timeout-ms` 无数据退 1）、`node list/info/kill`（真进程 + 真 SIGTERM）、端点类型名与心跳注册表文档的一致性、注册表缺失、未知 topic/节点、用法错误 |
+| `astra_tools.python_cli` | `list/info/type/echo(--raw/--field/--json)/hz`（`hz` 与 `type` 都是多 topic；`hz` 还覆盖样本窗口（`--count 3` 恰好 3 行、速率 19~21、`SAMPLES` 随窗口增长且不超过 `--window`、`--window 0/-5/abc` 退 2、2 Hz topic 的 MIN/MAX 稳定在真实间隔附近）、NDJSON 每行一个对象含 `status`/`window`/`interval_ms`、无 `--timeout-ms` 时 SIGINT 退码 0 且无 traceback、静默 topic 与"图里还没有"的 `no new message` 行、"先起 hz 后起发布者"会自动开始测量、topic 静默后仍保留上次统计、显式 `--timeout-ms` 无数据退 1）、`node list/info/kill`（真进程 + 真 SIGTERM）、端点类型名与心跳注册表文档的一致性、注册表缺失、未知 topic/节点、用法错误 |
 | `astra_tools.python_completion` | 补全：静态候选（分组/子命令/选项、前缀过滤、`--domain-id` 缺值不出候选）、动态候选（夹具发布者的 topic 出现在 `topic echo <TAB>` 的答案里）、空域 Tab 不等待（冷启动含开域 <1 s）且退 0、bundled `astra.bash` 在真 bash（`--norc -i`）里填 `COMPREPLY`、argcomplete 路径（装了才跑，否则跳过） |
 | `astra_tools.python_daemon` | **daemon**（§3.8）：`start/status/stop` 一轮的真实输出与退出码、socket 0600 且目录 0700、`start` 幂等、没 daemon 时 `stop` 也是一句回答、命令自动拉起（第一次直连 + 之后毫秒级）、协议八条 op、坏请求不打死服务、SIGKILL 后的死 socket 被下一条命令替换、**温补全 10 次与 `topic list` 10 次各 ≤400 ms**（宽松上限抗 CI 抖动，真实值写在断言信息里）、**node 补全 5/5 命中**、daemon 不把自己列进节点表、**daemon 与 `--no-daemon` 两条路径逐项相等**（topic 列表/计数/端点/类型/节点）、`--no-daemon` 不拉起任何进程；**5 个 start 并发只有 1 个 daemon 进程**（按 `/proc` 的 cmdline 数，全部退码 0）、**陈旧 socket 文件（有文件、无进程）被删掉后重试一次即恢复**、**起不来的 start 报错带日志路径与最后 10 行** |
 | `astra_tools.installed_prefix` | **安装后可用**：`cmake --install` 到构建目录下的临时前缀，只设 `PATH`/`PYTHONPATH`/`LD_LIBRARY_PATH` 指向它，跑装好的 `bin/astra topic list`（空域也退码 0）；同时断言 bindir 只有 `astra`，旧的 `astra-topic`/`astra-node` 不在 |
@@ -836,7 +874,7 @@ ctest --test-dir build-tools -R '^astra_tools\.' --output-on-failure
 | `astra topic echo <t>` | `ros2 topic echo <t>` | 都默认打解码后的 YAML；astra 的类型来自安装的类型注册表，找不到就报错（ROS 2 是"消息包没装"） |
 | `astra topic echo <t> --raw` | `ros2 topic echo --raw` | 都打原始字节；astra 额外给信封字段（seq/stamp/bytes） |
 | `astra topic echo <t> --field X` | `ros2 topic echo --field X` | 同语义；astra 支持 `a.b.0.c` 形式的点号+下标路径 |
-| `astra topic hz <t>...` | `ros2 topic hz <t>` | 两者都是持续刷新、Ctrl-C 退出、没有数据时不退出；astra 每窗口打 avg/min/max/样本数、支持多 topic、`--count`、NDJSON 与显式 `--timeout-ms` 失败边界（逐条差异见 §2.1.1） |
+| `astra topic hz <t>...` | `ros2 topic hz <t>` | 两者都是持续刷新、Ctrl-C 退出、没有数据时不退出，窗口都是"最近 N 个到达间隔"；astra 每行打 avg/min/max/间隔数、打印节拍可调（`--interval-ms`）、支持多 topic、`--count`、NDJSON 与显式 `--timeout-ms` 失败边界（逐条差异见 §2.1.1） |
 | `astra node list` | `ros2 node list` | astra 多 pid/host/端点数 |
 | `astra node info <n>` | `ros2 node info <n>` | astra 只列端点（topic+类型+pub/sub）；ROS 2 还列服务/动作/参数 |
 | `astra node kill <n> --yes` | **无对应**（`ros2 node kill` 不存在） | ROS 2 里靠 `kill <pid>`；astra 工具直接按节点名解析出 pid 再发信号，只对本机 |

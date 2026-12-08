@@ -125,6 +125,21 @@ class UsageCase(unittest.TestCase):
             self.assertIn("'%s' is planned" % group, completed.stderr)
             self.assertIn("not implemented yet", completed.stderr)
 
+    def testANonPositiveWindowOfHzIsAUsageError(self):
+        """--window counts arrival intervals: 0, a negative number, a word are errors."""
+        for value in ("0", "-5", "abc"):
+            completed = _run("topic", "hz", "/x", "--window", value)
+            self.assertEqual(completed.returncode, 2, value)
+            self.assertEqual(completed.stdout, "", value)
+            self.assertIn("window must be a positive integer", completed.stderr, value)
+
+    def testANonPositiveIntervalOfHzIsAUsageError(self):
+        for value in ("0", "-1", "abc"):
+            completed = _run("topic", "hz", "/x", "--interval-ms", value)
+            self.assertEqual(completed.returncode, 2, value)
+            self.assertEqual(completed.stdout, "", value)
+            self.assertIn("interval must be a positive integer", completed.stderr, value)
+
     def testACommandWithoutItsPositionalIsAUsageError(self):
         for arguments in (("topic",), ("topic", "info"), ("topic", "type"),
                           ("topic", "echo"), ("topic", "hz"), ("node",),
