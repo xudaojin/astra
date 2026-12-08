@@ -1,0 +1,86 @@
+// Copyright 2026 The Waytous Authors. All Rights Reserved.
+// Licensed under the Apache License, Version 2.0 (see the C/C++ headers in this
+// repository for the full text).
+//
+
+// astra_common_interfaces/visualization_msgs/msg/Marker.idl
+//
+// ROS 2 Jazzy visualization_msgs/msg/Marker,
+// field for field the machine generated .idl of that message. The C++ types, the schema
+// tables, the DDS descriptors and the type registry of every package are generated from
+// these files by astra_generate_idl_types() (docs/design/astra_common_interfaces.md).
+//
+// What differs from the ROS 2 generated .idl, and only this:
+//
+//   * every struct carries @appendable, the IDL-first default of this tree
+//     (docs/07-idl-first-roadmap.md section 5); ROS 2 writes no extensibility annotation;
+//   * the file carries an #include guard: a message can be reached along two paths (a
+//     package internal one and a cross package one, e.g. Time through Header.idl and
+//     through MapMetaData.idl) and would otherwise be declared twice.
+
+#ifndef ASTRA_COMMON_INTERFACES_VISUALIZATION_MSGS_MSG_MARKER_IDL
+#define ASTRA_COMMON_INTERFACES_VISUALIZATION_MSGS_MSG_MARKER_IDL
+
+#include "builtin_interfaces/msg/Duration.idl"
+#include "geometry_msgs/msg/Point.idl"
+#include "geometry_msgs/msg/Pose.idl"
+#include "geometry_msgs/msg/Vector3.idl"
+#include "sensor_msgs/msg/CompressedImage.idl"
+#include "std_msgs/msg/ColorRGBA.idl"
+#include "std_msgs/msg/Header.idl"
+#include "visualization_msgs/msg/MeshFile.idl"
+#include "visualization_msgs/msg/UVCoordinate.idl"
+
+module visualization_msgs {
+module msg {
+
+// The constants of ROS 2 Marker_Constants, an IDL module of that name there as well.
+// The .idl keeps them verbatim; neither projection emits C++ constants yet (design
+// section 7).
+module Marker_Constants {
+  const int32 ARROW = 0;
+  const int32 CUBE = 1;
+  const int32 SPHERE = 2;
+  const int32 CYLINDER = 3;
+  const int32 LINE_STRIP = 4;
+  const int32 LINE_LIST = 5;
+  const int32 CUBE_LIST = 6;
+  const int32 SPHERE_LIST = 7;
+  const int32 POINTS = 8;
+  const int32 TEXT_VIEW_FACING = 9;
+  const int32 MESH_RESOURCE = 10;
+  const int32 TRIANGLE_LIST = 11;
+  const int32 ARROW_STRIP = 12;
+  const int32 ADD = 0;
+  const int32 MODIFY = 0;
+  const int32 DELETE = 2;
+  const int32 DELETEALL = 3;
+};
+
+@appendable
+struct Marker {
+  std_msgs::msg::Header header;
+  string ns;
+  int32 id;
+  int32 type;
+  int32 action;
+  geometry_msgs::msg::Pose pose;
+  geometry_msgs::msg::Vector3 scale;
+  std_msgs::msg::ColorRGBA color;
+  builtin_interfaces::msg::Duration lifetime;
+  boolean frame_locked;
+  sequence<geometry_msgs::msg::Point> points;
+  sequence<std_msgs::msg::ColorRGBA> colors;
+  string texture_resource;
+  sensor_msgs::msg::CompressedImage texture;
+  sequence<visualization_msgs::msg::UVCoordinate> uv_coordinates;
+  string text;
+  string mesh_resource;
+  visualization_msgs::msg::MeshFile mesh_file;
+  boolean mesh_use_embedded_materials;
+};
+
+};
+};
+
+#endif // ASTRA_COMMON_INTERFACES_VISUALIZATION_MSGS_MSG_MARKER_IDL

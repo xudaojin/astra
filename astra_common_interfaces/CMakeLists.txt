@@ -1,13 +1,18 @@
 # astra_common_interfaces: the ROS 2 common_interfaces message catalogue of this tree
 # (docs/design/astra_common_interfaces.md).
 #
-# One module directory holds five message packages, the way ros2/common_interfaces does:
+# One module directory holds ten message packages, the way ros2/common_interfaces does:
 #
-#   builtin_interfaces/msg/*.idl   2 messages   -> astra-builtin-interfaces.deb
-#   std_msgs/msg/*.idl            30 messages   -> astra-std-msgs.deb
-#   geometry_msgs/msg/*.idl       33 messages   -> astra-geometry-msgs.deb
-#   sensor_msgs/msg/*.idl         27 messages   -> astra-sensor-msgs.deb
-#   nav_msgs/msg/*.idl             8 messages   -> astra-nav-msgs.deb
+#   builtin_interfaces/msg/*.idl    2 messages   -> astra-builtin-interfaces.deb
+#   std_msgs/msg/*.idl             30 messages   -> astra-std-msgs.deb
+#   geometry_msgs/msg/*.idl        33 messages   -> astra-geometry-msgs.deb
+#   sensor_msgs/msg/*.idl          27 messages   -> astra-sensor-msgs.deb
+#   nav_msgs/msg/*.idl              8 messages   -> astra-nav-msgs.deb
+#   stereo_msgs/msg/*.idl           1 message    -> astra-stereo-msgs.deb
+#   trajectory_msgs/msg/*.idl       4 messages   -> astra-trajectory-msgs.deb
+#   visualization_msgs/msg/*.idl   12 messages   -> astra-visualization-msgs.deb
+#   shape_msgs/msg/*.idl            4 messages   -> astra-shape-msgs.deb
+#   diagnostic_msgs/msg/*.idl       3 messages   -> astra-diagnostic-msgs.deb
 #
 # Everything the catalogue ships is generated: the C++ structs, the schema tables, the
 # XCDR1 type support bridge, the dds_topic_descriptor_t of every type and the type
@@ -183,7 +188,10 @@ endfunction()
 
 # Dependency order: builtin_interfaces <- std_msgs <- geometry_msgs <- sensor_msgs/nav_msgs.
 # sensor_msgs and nav_msgs both import std_msgs and geometry_msgs directly, and the closure
-# (geometry_msgs imports std_msgs, which imports builtin_interfaces) resolves the rest.
+# (geometry_msgs imports std_msgs, which imports builtin_interfaces) resolves the rest. The
+# five packages that came later hang off that chain the same way: stereo_msgs and
+# diagnostic_msgs on std_msgs (+ sensor_msgs for stereo), trajectory_msgs on std_msgs and
+# geometry_msgs, visualization_msgs on all three, shape_msgs on geometry_msgs alone.
 astra_common_interfaces_package(PACKAGE builtin_interfaces)
 
 astra_common_interfaces_package(PACKAGE std_msgs
@@ -198,6 +206,22 @@ astra_common_interfaces_package(PACKAGE sensor_msgs
 astra_common_interfaces_package(PACKAGE nav_msgs
     UPSTREAM astra_common_interfaces__std_msgs astra_common_interfaces__geometry_msgs)
 
+astra_common_interfaces_package(PACKAGE stereo_msgs
+    UPSTREAM astra_common_interfaces__std_msgs astra_common_interfaces__sensor_msgs)
+
+astra_common_interfaces_package(PACKAGE trajectory_msgs
+    UPSTREAM astra_common_interfaces__std_msgs astra_common_interfaces__geometry_msgs)
+
+astra_common_interfaces_package(PACKAGE visualization_msgs
+    UPSTREAM astra_common_interfaces__std_msgs astra_common_interfaces__geometry_msgs
+             astra_common_interfaces__sensor_msgs)
+
+astra_common_interfaces_package(PACKAGE shape_msgs
+    UPSTREAM astra_common_interfaces__geometry_msgs)
+
+astra_common_interfaces_package(PACKAGE diagnostic_msgs
+    UPSTREAM astra_common_interfaces__std_msgs)
+
 if (ASTRA_BUILD_TESTS)
     astra_common_interfaces_test(PACKAGE builtin_interfaces
         SOURCES test/test_builtin_interfaces.cc)
@@ -209,6 +233,16 @@ if (ASTRA_BUILD_TESTS)
         SOURCES test/test_sensor_msgs.cc)
     astra_common_interfaces_test(PACKAGE nav_msgs
         SOURCES test/test_nav_msgs.cc)
+    astra_common_interfaces_test(PACKAGE stereo_msgs
+        SOURCES test/test_stereo_msgs.cc)
+    astra_common_interfaces_test(PACKAGE trajectory_msgs
+        SOURCES test/test_trajectory_msgs.cc)
+    astra_common_interfaces_test(PACKAGE visualization_msgs
+        SOURCES test/test_visualization_msgs.cc)
+    astra_common_interfaces_test(PACKAGE shape_msgs
+        SOURCES test/test_shape_msgs.cc)
+    astra_common_interfaces_test(PACKAGE diagnostic_msgs
+        SOURCES test/test_diagnostic_msgs.cc)
 endif ()
 
 astra_add_header_check(MODULE astra_common_interfaces)

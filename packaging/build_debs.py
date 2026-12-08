@@ -72,7 +72,7 @@ MODULE_DIRS = [
 ]
 
 # One module directory may stage more than one install COMPONENT: astra_common_interfaces
-# holds the five message packages of the ROS 2 common_interfaces catalogue, and each one is
+# holds the ten message packages of the ROS 2 common_interfaces catalogue, and each one is
 # its own .deb (docs/design/astra_common_interfaces.md section 6). A module that is not
 # listed here stages exactly one component, the one astra_add_module() created.
 MODULE_COMPONENTS = {
@@ -82,6 +82,11 @@ MODULE_COMPONENTS = {
         "astra_geometry_msgs",
         "astra_sensor_msgs",
         "astra_nav_msgs",
+        "astra_stereo_msgs",
+        "astra_trajectory_msgs",
+        "astra_visualization_msgs",
+        "astra_shape_msgs",
+        "astra_diagnostic_msgs",
     ],
 }
 
@@ -101,11 +106,37 @@ RUNTIME_DEPENDS = {
     # headers cannot express that in the ELF: the header is compiled against, not linked
     # against, so a consumer of std_msgs/msg/header.hpp needs builtin_interfaces/msg/time.hpp
     # to be installed even where DT_NEEDED says nothing. The dependency chain of the
-    # catalogue is builtin_interfaces <- std_msgs <- geometry_msgs <- sensor_msgs/nav_msgs.
+    # catalogue is builtin_interfaces <- std_msgs <- geometry_msgs <- sensor_msgs/nav_msgs,
+    # and the five packages that came after it hang off the same chain. Each list below is
+    # the .idl include closure of that package, not a guess: every cross package
+    # #include multiplies into one entry (docs/design/astra_common_interfaces.md section 4).
     "astra_std_msgs": ["astra-builtin-interfaces"],
     "astra_geometry_msgs": ["astra-std-msgs", "astra-builtin-interfaces"],
     "astra_sensor_msgs": ["astra-std-msgs", "astra-geometry-msgs", "astra-builtin-interfaces"],
     "astra_nav_msgs": ["astra-std-msgs", "astra-geometry-msgs", "astra-builtin-interfaces"],
+    # DisparityImage imports Header, Image and RegionOfInterest, so std_msgs and sensor_msgs,
+    # and thereby builtin_interfaces through Header's stamp.
+    "astra_stereo_msgs": ["astra-std-msgs", "astra-sensor-msgs", "astra-builtin-interfaces"],
+    # JointTrajectory imports Header, MultiDOFJointTrajectoryPoint imports Transform and
+    # Twist, and every point imports Duration.
+    "astra_trajectory_msgs": [
+        "astra-std-msgs",
+        "astra-geometry-msgs",
+        "astra-builtin-interfaces",
+    ],
+    # Marker and ImageMarker import Header/ColorRGBA, Pose/Point/Vector3/Quaternion,
+    # CompressedImage and Duration.
+    "astra_visualization_msgs": [
+        "astra-std-msgs",
+        "astra-geometry-msgs",
+        "astra-sensor-msgs",
+        "astra-builtin-interfaces",
+    ],
+    # Mesh imports Point, SolidPrimitive imports Polygon: geometry_msgs, and through it
+    # builtin_interfaces. Nothing of shape_msgs imports std_msgs.
+    "astra_shape_msgs": ["astra-geometry-msgs", "astra-builtin-interfaces"],
+    # DiagnosticArray imports Header only: std_msgs, and through it builtin_interfaces.
+    "astra_diagnostic_msgs": ["astra-std-msgs", "astra-builtin-interfaces"],
 }
 # No package needs an external -dev package any more: the protobuf entries
 # (libprotobuf-dev, protobuf-compiler) went away with the protobuf path itself
@@ -135,6 +166,13 @@ DESCRIPTIONS = {
     "astra_geometry_msgs": "Message package: the 33 geometry_msgs/msg messages (ROS 2 counterpart)",
     "astra_sensor_msgs": "Message package: the 27 sensor_msgs/msg messages (ROS 2 counterpart)",
     "astra_nav_msgs": "Message package: the 8 nav_msgs/msg messages (ROS 2 counterpart)",
+    "astra_stereo_msgs": "Message package: stereo_msgs/msg DisparityImage (ROS 2 counterpart)",
+    "astra_trajectory_msgs": "Message package: the 4 trajectory_msgs/msg messages (ROS 2 counterpart)",
+    "astra_visualization_msgs": (
+        "Message package: the 12 visualization_msgs/msg messages (ROS 2 counterpart)"
+    ),
+    "astra_shape_msgs": "Message package: the 4 shape_msgs/msg messages (ROS 2 counterpart)",
+    "astra_diagnostic_msgs": "Message package: the 3 diagnostic_msgs/msg messages (ROS 2 counterpart)",
     "examples": "Astra example nodes (publisher/subscriber, README snippet, external consumer)",
 }
 

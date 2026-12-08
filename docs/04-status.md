@@ -12,7 +12,7 @@ C ABI 运行时 + C++ 用户 API + 进程内零拷贝直投 + 参数系统 + 组
 且与 Cyclone 的序列化**逐字节一致**；C++ 与 Python 客户端都能收发 IDL 类型，节点图心跳 `/astra/discovery_info` 也已是 IDL 类型（rclcpp 模块内再无 `.proto`）。剩余步骤是「examples 源码切换」与「protobuf 退场」（见 docs/07-idl-first-roadmap.md）。
 17 个模块中 **17 个已实现并验证**（含 `astra_cyclonedds`、`astra_fastdds` 两个 vendored DDS 栈）；命令行工具 `astra_tools` 的数据源（DDS 图查询）已就绪，CLI 亦已交付：单一入口 `astra`（`astra topic …` / `astra node …`，Python，建在 astra_rclpy 上）。
 
-规模：**123 个 CTest 用例**（双后端 + 图查询 + IDL 生成/编解码），全量构建零警告，全量一轮全绿。
+规模：**142 个 CTest 用例**（双后端 + 图查询 + IDL 生成/编解码 + 124 个 common_interfaces 消息的 10 个包级套件），全量构建零警告，全量一轮全绿。
 
 C++ 用户层已向 ROS 2 惯用法对齐（见 `docs/03-decisions.md` D17）：`class MyNode : public astra::Node`、
 `Node::get_logger()`（程序化过滤句柄）、`ALOGI << ...`（六档流式宏，行里带进程名）、`create_publisher<T>("topic", 10)`、
@@ -24,8 +24,8 @@ C++ 用户层已向 ROS 2 惯用法对齐（见 `docs/03-decisions.md` D17）：
 cd /home/waytous/workspace/astra
 # 两个 DDS 栈随树构建（vendored），无需任何第三方前缀参数
 ./build.sh -j 16          # 只配置 + 构建（默认不跑测试）
-./build.sh -t            # 加上全量 ctest（135 项）
-./build.sh -p            # 再加打包：23 个 .deb 落到 build/distribution/
+./build.sh -t            # 加上全量 ctest（142 项）
+./build.sh -p            # 再加打包：28 个 .deb 落到 build/distribution/（27 个模块/消息包 + 元包 astra）
 ./build.sh -t -p         # 测试通过后再出包
 ./build.sh -p --upload   # 出包并上传 apt 仓库（见 docs/05-packaging.md §4.1）
 

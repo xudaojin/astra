@@ -1,0 +1,46 @@
+// Copyright 2026 The Waytous Authors. All Rights Reserved.
+// Licensed under the Apache License, Version 2.0 (see the C/C++ headers in this
+// repository for the full text).
+//
+
+// astra_common_interfaces/visualization_msgs/msg/InteractiveMarker.idl
+//
+// ROS 2 Jazzy visualization_msgs/msg/InteractiveMarker,
+// field for field the machine generated .idl of that message. The C++ types, the schema
+// tables, the DDS descriptors and the type registry of every package are generated from
+// these files by astra_generate_idl_types() (docs/design/astra_common_interfaces.md).
+//
+// What differs from the ROS 2 generated .idl, and only this:
+//
+//   * every struct carries @appendable, the IDL-first default of this tree
+//     (docs/07-idl-first-roadmap.md section 5); ROS 2 writes no extensibility annotation;
+//   * the file carries an #include guard: a message can be reached along two paths (a
+//     package internal one and a cross package one, e.g. Time through Header.idl and
+//     through MapMetaData.idl) and would otherwise be declared twice.
+
+#ifndef ASTRA_COMMON_INTERFACES_VISUALIZATION_MSGS_MSG_INTERACTIVEMARKER_IDL
+#define ASTRA_COMMON_INTERFACES_VISUALIZATION_MSGS_MSG_INTERACTIVEMARKER_IDL
+
+#include "geometry_msgs/msg/Pose.idl"
+#include "std_msgs/msg/Header.idl"
+#include "visualization_msgs/msg/InteractiveMarkerControl.idl"
+#include "visualization_msgs/msg/MenuEntry.idl"
+
+module visualization_msgs {
+module msg {
+
+@appendable
+struct InteractiveMarker {
+  std_msgs::msg::Header header;
+  geometry_msgs::msg::Pose pose;
+  string name;
+  string description;
+  float scale;
+  sequence<visualization_msgs::msg::MenuEntry> menu_entries;
+  sequence<visualization_msgs::msg::InteractiveMarkerControl> controls;
+};
+
+};
+};
+
+#endif // ASTRA_COMMON_INTERFACES_VISUALIZATION_MSGS_MSG_INTERACTIVEMARKER_IDL

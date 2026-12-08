@@ -198,11 +198,37 @@ eval "$(register-python-argcomplete astra)"
     ├── geometry_msgs/                     # astra-geometry-msgs.deb 的 33 个类型
     ├── sensor_msgs/                       # astra-sensor-msgs.deb 的 27 个类型
     ├── nav_msgs/                          # astra-nav-msgs.deb 的 8 个类型
+    ├── stereo_msgs/                       # astra-stereo-msgs.deb 的 1 个类型
+    ├── trajectory_msgs/                   # astra-trajectory-msgs.deb 的 4 个类型
+    ├── visualization_msgs/                # astra-visualization-msgs.deb 的 12 个类型
+    ├── shape_msgs/                        # astra-shape-msgs.deb 的 4 个类型
+    ├── diagnostic_msgs/                   # astra-diagnostic-msgs.deb 的 3 个类型
     └── astra_examples/                    # examples 的演示类型
 
 工具（`astra topic echo`、`astra_rclpy`）扫描 `types/*/index.json` 并**合并** `types` 映射，
-所以装几个包就有几个包的 schema，互不覆盖。**公共消息包也按包安装注册表**：上面五个包与 examples
+所以装几个包就有几个包的 schema，互不覆盖。**公共消息包也按包安装注册表**：上面十个包与 examples
 用的是同一条规则、同一个生成器调用，只是 `PACKAGE`（以及把自己写进去的 `REGISTRY_COMPONENT`）
 不同（`docs/design/astra_common_interfaces.md` §6）。目录名就是 IDL 的包名，所以
 `nav_msgs/index.json` 里的类型全名是 `nav_msgs::msg::*`。
+
+同一份生成器调用还按**类型名**安装生成头，一个包只装自己那一级命名空间目录
+（`INSTALL_HEADERS <package>/msg`），所以 `include/` 下的目录与上面 `types/` 下的目录一一对应：
+
+    <prefix>/include/
+    ├── builtin_interfaces/msg/*.hpp        # 2 个：duration.hpp、time.hpp
+    ├── std_msgs/msg/*.hpp                  # 30 个
+    ├── geometry_msgs/msg/*.hpp             # 33 个
+    ├── sensor_msgs/msg/*.hpp               # 27 个
+    ├── nav_msgs/msg/*.hpp                  # 8 个
+    ├── stereo_msgs/msg/*.hpp               # 1 个：disparity_image.hpp
+    ├── trajectory_msgs/msg/*.hpp           # 4 个
+    ├── visualization_msgs/msg/*.hpp        # 12 个
+    ├── shape_msgs/msg/*.hpp                # 4 个
+    ├── diagnostic_msgs/msg/*.hpp           # 3 个
+    └── astra/<模块>/…                      # 其余模块的公开头（§1）
+
+文件名是 rosidl 的 snake_case（`visualization_msgs/msg/marker.hpp`、
+`diagnostic_msgs/msg/diagnostic_array.hpp`），所以外部消费者只写这一条 include
+就能拿到整个嵌套类型的闭包——上游包的生成头由 `Depends` 带进同一棵前缀
+（`docs/05-packaging.md` §3）。
 

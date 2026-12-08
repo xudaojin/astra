@@ -1,0 +1,65 @@
+// Copyright 2026 The Waytous Authors. All Rights Reserved.
+// Licensed under the Apache License, Version 2.0 (see the C/C++ headers in this
+// repository for the full text).
+//
+
+// astra_common_interfaces/visualization_msgs/msg/ImageMarker.idl
+//
+// ROS 2 Jazzy visualization_msgs/msg/ImageMarker,
+// field for field the machine generated .idl of that message. The C++ types, the schema
+// tables, the DDS descriptors and the type registry of every package are generated from
+// these files by astra_generate_idl_types() (docs/design/astra_common_interfaces.md).
+//
+// What differs from the ROS 2 generated .idl, and only this:
+//
+//   * every struct carries @appendable, the IDL-first default of this tree
+//     (docs/07-idl-first-roadmap.md section 5); ROS 2 writes no extensibility annotation;
+//   * the file carries an #include guard: a message can be reached along two paths (a
+//     package internal one and a cross package one, e.g. Time through Header.idl and
+//     through MapMetaData.idl) and would otherwise be declared twice.
+
+#ifndef ASTRA_COMMON_INTERFACES_VISUALIZATION_MSGS_MSG_IMAGEMARKER_IDL
+#define ASTRA_COMMON_INTERFACES_VISUALIZATION_MSGS_MSG_IMAGEMARKER_IDL
+
+#include "builtin_interfaces/msg/Duration.idl"
+#include "geometry_msgs/msg/Point.idl"
+#include "std_msgs/msg/ColorRGBA.idl"
+#include "std_msgs/msg/Header.idl"
+
+module visualization_msgs {
+module msg {
+
+// The constants of ROS 2 ImageMarker_Constants, an IDL module of that name there as well.
+// The .idl keeps them verbatim; neither projection emits C++ constants yet (design
+// section 7).
+module ImageMarker_Constants {
+  const int32 CIRCLE = 0;
+  const int32 LINE_STRIP = 1;
+  const int32 LINE_LIST = 2;
+  const int32 POLYGON = 3;
+  const int32 POINTS = 4;
+  const int32 ADD = 0;
+  const int32 REMOVE = 1;
+};
+
+@appendable
+struct ImageMarker {
+  std_msgs::msg::Header header;
+  string ns;
+  int32 id;
+  int32 type;
+  int32 action;
+  geometry_msgs::msg::Point position;
+  float scale;
+  std_msgs::msg::ColorRGBA outline_color;
+  uint8 filled;
+  std_msgs::msg::ColorRGBA fill_color;
+  builtin_interfaces::msg::Duration lifetime;
+  sequence<geometry_msgs::msg::Point> points;
+  sequence<std_msgs::msg::ColorRGBA> outline_colors;
+};
+
+};
+};
+
+#endif // ASTRA_COMMON_INTERFACES_VISUALIZATION_MSGS_MSG_IMAGEMARKER_IDL

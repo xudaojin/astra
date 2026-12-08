@@ -1,7 +1,8 @@
 # astra_common_interfaces 模块详细设计
 
 **参考实现**：ROS 2 Jazzy 的 `common_interfaces` 仓库（`builtin_interfaces`、`std_msgs`、
-`geometry_msgs`、`sensor_msgs`、`nav_msgs`）。形状的权威来源是 rosidl 为每个消息机器生成的
+`geometry_msgs`、`sensor_msgs`、`nav_msgs`、`stereo_msgs`、`trajectory_msgs`、
+`visualization_msgs`、`shape_msgs`、`diagnostic_msgs`）。形状的权威来源是 rosidl 为每个消息机器生成的
 IDL（本机 `ROS 2 Jazzy 的 <pkg>/msg/*.idl`）：文件名、成员名、成员顺序、成员类型逐字段照抄，
 只改 §2.2/§2.3 列出的转义。生成物（C++ 结构体、schema 表、TypeSupportPtr 桥、DDS 描述符、
 类型注册表）全部来自 `astra_generate_idl_types()`（`docs/07-idl-first-roadmap.md`），本模块
@@ -11,17 +12,20 @@ IDL（本机 `ROS 2 Jazzy 的 <pkg>/msg/*.idl`）：文件名、成员名、成�
 
 ### 1.1 目标
 
-- 用**一个模块目录、五个消息包**取代原来的 `astra_std_msgs` 与 `astra_builtin_interfaces` 两个
+- 用**一个模块目录、十个消息包**取代原来的 `astra_std_msgs` 与 `astra_builtin_interfaces` 两个
   目录，与 ros2/common_interfaces「一个 repo 多个包」的组织方式一致：
-  `astra_common_interfaces/{builtin_interfaces,std_msgs,geometry_msgs,sensor_msgs,nav_msgs}/msg/*.idl`。
+  `astra_common_interfaces/{builtin_interfaces,std_msgs,geometry_msgs,sensor_msgs,nav_msgs,stereo_msgs,trajectory_msgs,visualization_msgs,shape_msgs,diagnostic_msgs}/msg/*.idl`。
 - **IDL 类型名用 ROS 2 原名**（`std_msgs::msg::Header`、`builtin_interfaces::msg::Time`、
-  `geometry_msgs::msg::Pose`、`sensor_msgs::msg::Image`、`nav_msgs::msg::Odometry`），只有
+  `geometry_msgs::msg::Pose`、`sensor_msgs::msg::Image`、`nav_msgs::msg::Odometry`、
+  `visualization_msgs::msg::Marker`），只有
   目录名与模块名带 `astra_`。于是 DDS 类型名（`dds_topic_descriptor_t::m_typename`）、
   schema、注册表条目、C++ 全限定名四处同一个名字，和 ROS 2 完全一致。
-- 一共 **100 个消息**（2 / 30 / 33 / 27 / 8），每个都是**真实 DDS 类型**：`idlc -l c` 为它生成
+- 一共 **124 个消息**（2 / 30 / 33 / 27 / 8 / 1 / 4 / 12 / 4 / 3），每个都是**真实 DDS 类型**：`idlc -l c` 为它生成
   `dds_topic_descriptor_t`，Cyclone 后端的 typed topic 可以直接用。
 - **每包一个 .deb**：`astra-builtin-interfaces`、`astra-std-msgs`、`astra-geometry-msgs`、
-  `astra-sensor-msgs`、`astra-nav-msgs`，每个 .deb 只装自己的库、自己的生成头、
+  `astra-sensor-msgs`、`astra-nav-msgs`、`astra-stereo-msgs`、`astra-trajectory-msgs`、
+  `astra-visualization-msgs`、`astra-shape-msgs`、`astra-diagnostic-msgs`，
+  每个 .deb 只装自己的库、自己的生成头、
   自己的注册表 `share/astra/types/<package>/index.json`。
 
 ### 1.2 非目标
@@ -37,7 +41,7 @@ IDL（本机 `ROS 2 Jazzy 的 <pkg>/msg/*.idl`）：文件名、成员名、成�
 
 ## 2. 包与消息清单
 
-### 2.1 五个包
+### 2.1 十个包
 
 | 包 | .idl 目录 | 消息数 | CMake 目标 | install COMPONENT | .deb |
 |---|---|---|---|---|---|
@@ -46,9 +50,14 @@ IDL（本机 `ROS 2 Jazzy 的 <pkg>/msg/*.idl`）：文件名、成员名、成�
 | geometry_msgs | `geometry_msgs/msg/` | 33 | `astra_common_interfaces__geometry_msgs` | `astra_geometry_msgs` | astra-geometry-msgs |
 | sensor_msgs | `sensor_msgs/msg/` | 27 | `astra_common_interfaces__sensor_msgs` | `astra_sensor_msgs` | astra-sensor-msgs |
 | nav_msgs | `nav_msgs/msg/` | 8 | `astra_common_interfaces__nav_msgs` | `astra_nav_msgs` | astra-nav-msgs |
+| stereo_msgs | `stereo_msgs/msg/` | 1 | `astra_common_interfaces__stereo_msgs` | `astra_stereo_msgs` | astra-stereo-msgs |
+| trajectory_msgs | `trajectory_msgs/msg/` | 4 | `astra_common_interfaces__trajectory_msgs` | `astra_trajectory_msgs` | astra-trajectory-msgs |
+| visualization_msgs | `visualization_msgs/msg/` | 12 | `astra_common_interfaces__visualization_msgs` | `astra_visualization_msgs` | astra-visualization-msgs |
+| shape_msgs | `shape_msgs/msg/` | 4 | `astra_common_interfaces__shape_msgs` | `astra_shape_msgs` | astra-shape-msgs |
+| diagnostic_msgs | `diagnostic_msgs/msg/` | 3 | `astra_common_interfaces__diagnostic_msgs` | `astra_diagnostic_msgs` | astra-diagnostic-msgs |
 
-**一个消息一个 .idl 文件**，文件名与 ROS 2 的 .idl 文件名逐字一致（100 个文件 = 2 + 30 + 33 + 27
-+ 8），每个文件里是：
+**一个消息一个 .idl 文件**，文件名与 ROS 2 的 .idl 文件名逐字一致（124 个文件 = 2 + 30 + 33 + 27
++ 8 + 1 + 4 + 12 + 4 + 3），每个文件里是：
 
     module <package> { module msg { <一个 struct 或一个 struct 加它的 _Constants 模块>; }; };
 
@@ -76,6 +85,14 @@ IDL（本机 `ROS 2 Jazzy 的 <pkg>/msg/*.idl`）：文件名、成员名、成�
 - `nav_msgs`：Goals, GridCells, MapMetaData, OccupancyGrid, Odometry, Path, Trajectory,
   TrajectoryPoint
 - `builtin_interfaces`：Duration, Time
+- `stereo_msgs`：DisparityImage
+- `trajectory_msgs`：JointTrajectory, JointTrajectoryPoint, MultiDOFJointTrajectory,
+  MultiDOFJointTrajectoryPoint
+- `visualization_msgs`：ImageMarker, InteractiveMarker, InteractiveMarkerControl,
+  InteractiveMarkerFeedback, InteractiveMarkerInit, InteractiveMarkerPose, InteractiveMarkerUpdate,
+  Marker, MarkerArray, MenuEntry, MeshFile, UVCoordinate
+- `shape_msgs`：Mesh, MeshTriangle, Plane, SolidPrimitive
+- `diagnostic_msgs`：DiagnosticArray, DiagnosticStatus, KeyValue
 
 ### 2.2 与 IDL 内建类型同名的 struct：用转义标识符，**不改名**
 
@@ -94,12 +111,22 @@ OMG IDL 的标识符**大小写不敏感**，所以 `struct String` 与内建类
 | std_msgs/msg/Int8.idl … Int64.idl | `_Int8` … `_Int64` | `std_msgs::msg::Int8` … `Int64` | `int8` … `int64` |
 | std_msgs/msg/UInt8.idl … UInt64.idl | `_UInt8` … `_UInt64` | `std_msgs::msg::UInt8` … `UInt64` | `uint8` … `uint64` |
 
-逐个实测了另外四个包：`geometry_msgs` / `sensor_msgs` / `nav_msgs` / `builtin_interfaces`
-的 struct 名**没有一个**与 IDL 内建类型同名（`Pose`、`Point`、`Image`、`Odometry`、`Time`、
-`Range`、`Goals` 都不是内建类型）——唯一踩坑的是 `sensor_msgs/msg/PointField.idl` 的
-**常量名**：`INT8`、`UINT8`、`INT16`、`UINT16`、`INT32`、`UINT32` 与 `int8`…`uint32`
-同名，同样加下划线转义（`const uint8 _INT8 = 1;`），idlc 写出的 `.h` 里仍是
-`#define sensor_msgs_msg_PointField_Constants_INT8 1`。
+逐个实测了另外九个包：`geometry_msgs` / `sensor_msgs` / `nav_msgs` /
+`builtin_interfaces` / `stereo_msgs` / `trajectory_msgs` / `visualization_msgs` /
+`shape_msgs` / `diagnostic_msgs` 的 struct 名**没有一个**与 IDL 内建类型同名（`Pose`、
+`Point`、`Image`、`Odometry`、`Time`、`Range`、`Goals`、`DisparityImage`、`Marker`、
+`JointTrajectory`、`Mesh`、`Plane`、`KeyValue` 都不是内建类型），所以 §2.2 的转义
+只发生在 `std_msgs` 的十个文件名上。踩坑的是**常量名**，两组：
+
+| 文件 | ROS 2 常量 | 本树常量 | 冲突的内建类型 | 证据 |
+|---|---|---|---|---|
+| sensor_msgs/msg/PointField.idl | `INT8` … `UINT32` | `_INT8` … `_UINT32` | `int8` … `uint32` | 不转义时 `idlc` 语法错误 |
+| visualization_msgs/msg/InteractiveMarkerControl.idl | `FIXED` | `_FIXED` | `fixed`（IDL 4.2 的逻辑定点类型） | `InteractiveMarkerControl.idl:35:15: syntax error`（`idlc`），转义后通过 |
+
+转义只改 IDL 标识符：idlc 写出的 `.h` 里仍是 `#define
+sensor_msgs_msg_PointField_Constants_INT8 1` 与 `#define
+visualization_msgs_msg_InteractiveMarkerControl_Constants_FIXED 1`，C++ 投影本来就不产出常量
+（§8 限制 3），所以没有任何类型名受影响。
 
 ### 2.3 唯一无法逐字照抄的四个成员：尾部下划线
 
@@ -119,15 +146,26 @@ OMG IDL 的标识符**大小写不敏感**，所以 `struct String` 与内建类
 代价很小且可验证：XCDR1 线上不带成员名，**字节与 ROS 2 完全一致**（成员顺序与类型没动），
 变的只有 C++ 成员名与 ROS 2 的类型哈希。四个文件各自的注释块也写着这一条。
 
+后加的 24 个消息逐个量过：把每个 struct 的每个成员名与自己的 struct 名做**大小写不敏感**
+比较，命中数为 0（`Marker` 的 `mesh_file` 对 `MeshFile`、`ImageMarker` 的 `position` 对
+`position` 都不是"同名"——前者只差下划线且大小写不同，后者 struct 叫 `ImageMarker`），
+所以 §2.3 的四个例外**一个都没有增加**。
+
 ### 2.4 固定长度数组：把 typedef 内联到成员上
 
 ROS 2 用 `typedef double double__36[36];` 再 `double__36 covariance;` 表达固定数组；本树的
 IDL 前端只认**写在成员声明上的**数组维度，所以写成 `double covariance[36];`——同一个成员、
 同一个顺序、同一个类型（C++ 是 `std::array<double, 36>`，schema 是 `{"kind": "array",
-"bound": 36}`，XCDR1 无长度前缀、紧排）。涉及 7 个消息：
+"bound": 36}`，XCDR1 无长度前缀、紧排）。涉及 9 个消息：
 `geometry_msgs` 的 AccelWithCovariance、PoseWithCovariance、TwistWithCovariance，
 `sensor_msgs` 的 CameraInfo（D/K/R/P）、Imu（三个 9 元协方差）、MagneticField（`double[9]`）、
-NavSatFix（`double[9]`）。
+NavSatFix（`double[9]`），以及 `shape_msgs` 的 MeshTriangle（ROS 2 的 `uint32__3` →
+`uint32 vertex_indices[3]`，schema `{"kind": "array", "bound": 3}`）与 Plane（ROS 2 的
+`double__4` → `double coef[4]`）。
+
+**有界序列不在此列**：ROS 2 写 `sequence<double, 3>`（`SolidPrimitive.dimensions`），本树的
+前端原生支持上界，所以这个成员是逐字照抄的，schema 保留 `"bound": 3`，C++ 仍是
+`std::vector<double>`（XCDR1 依旧带 4 字节长度前缀，与 ROS 2 一致）。
 
 ## 3. 命名与命名空间
 
@@ -140,7 +178,7 @@ IDL 的 module 逐字映射成 C++ 命名空间，所以四层名字同一个：
 | C 符号（idlc 产出） | `std_msgs_msg_Header_desc`，在生成头里以 `extern "C"` 声明于同一命名空间内 |
 | CMake 目标（树内别名 / 安装导出名） | `astra::std_msgs` |
 | 类型注册表 | `<prefix>/share/astra/types/std_msgs/index.json` |
-| 生成头安装位置 | `<prefix>/include/std_msgs/msg/header.hpp`（按命名空间分层，30/33/27/8/2 个） |
+| 生成头安装位置 | `<prefix>/include/std_msgs/msg/header.hpp`（按命名空间分层，124 个，每包一个目录） |
 
 生成头的路径是**命名空间目录 + rosidl 的 snake_case 文件名**（`docs/08-type-model.md` §3.2），例如
 `builtin_interfaces/msg/time.hpp`、`geometry_msgs/msg/pose_with_covariance.hpp`（规则与理由见
@@ -159,11 +197,36 @@ CMake 目标的形状：目录一个、包五个，所以原型是 `astra_add_mo
 
     builtin_interfaces  (Time, Duration)
         ↑
-    std_msgs            (Header 的 stamp)
+    std_msgs            (Header 的 stamp) ←── diagnostic_msgs（Header 一个上游）
         ↑
-    geometry_msgs       (PoseStamped 等的 header)
+    geometry_msgs       (PoseStamped 等的 header) ←── shape_msgs（Point、Polygon）
         ↑         ↑
     sensor_msgs   nav_msgs     (Image/PointCloud2 的 header；Odometry 的 pose/twist → geometry)
+        ↑         ↑
+        |         └── trajectory_msgs     (Header + Transform/Twist + Duration)
+        └── stereo_msgs                  (Image、RegionOfInterest + Header)
+            visualization_msgs           (Marker/ImageMarker：Header、ColorRGBA、Pose、Point、
+                                          Vector3、Quaternion、CompressedImage、Duration)
+
+箭头方向是"被 import"：包 X 在箭头下方时，X 的 .idl 里出现 `#include "<上游>/msg/….idl"`。
+精确到成员级的上游清单（每一条都能在 .idl 的 include 行上对照）：
+
+| 包 | 直接 import 的上游包 |
+|---|---|
+| builtin_interfaces | — |
+| std_msgs | builtin_interfaces |
+| geometry_msgs | std_msgs（传递到 builtin_interfaces） |
+| sensor_msgs | std_msgs, geometry_msgs |
+| nav_msgs | std_msgs, geometry_msgs |
+| stereo_msgs | std_msgs, sensor_msgs |
+| trajectory_msgs | std_msgs, geometry_msgs, builtin_interfaces |
+| visualization_msgs | std_msgs, geometry_msgs, sensor_msgs, builtin_interfaces |
+| shape_msgs | geometry_msgs（传递到 builtin_interfaces） |
+| diagnostic_msgs | std_msgs（传递到 builtin_interfaces） |
+
+`trajectory_msgs` 与 `visualization_msgs` 直接 include `builtin_interfaces/msg/Duration.idl`，
+`shape_msgs` 与 `diagnostic_msgs` 不直接 include 它——它们的 `.deb` 里仍然要有
+`astra-builtin-interfaces`，因为上游包的生成头依赖它（§6 的 `Depends` 表）。
 
 - **包内依赖**（`MultiArrayLayout` ← `MultiArrayDimension`、`Pose` ← `Point`/`Quaternion`、
   `Path` ← `PoseStamped` …）：ROS 2 用 `#include "std_msgs/msg/MultiArrayLayout.idl"` 表达，
@@ -183,7 +246,7 @@ CMake 目标的形状：目录一个、包五个，所以原型是 `astra_add_mo
 
 ## 5. 生成与安装
 
-`CMakeLists.txt` 里五次 `astra_generate_idl_types()`（一个包一次，一个包一个 COMPONENT）：
+`CMakeLists.txt` 里十次 `astra_generate_idl_types()`（一个包一次，一个包一个 COMPONENT）：
 
     astra_common_interfaces_package(PACKAGE builtin_interfaces)
     astra_common_interfaces_package(PACKAGE std_msgs
@@ -194,11 +257,25 @@ CMake 目标的形状：目录一个、包五个，所以原型是 `astra_add_mo
         UPSTREAM astra_common_interfaces__std_msgs astra_common_interfaces__geometry_msgs)
     astra_common_interfaces_package(PACKAGE nav_msgs
         UPSTREAM astra_common_interfaces__std_msgs astra_common_interfaces__geometry_msgs)
+    astra_common_interfaces_package(PACKAGE stereo_msgs
+        UPSTREAM astra_common_interfaces__std_msgs astra_common_interfaces__sensor_msgs)
+    astra_common_interfaces_package(PACKAGE trajectory_msgs
+        UPSTREAM astra_common_interfaces__std_msgs astra_common_interfaces__geometry_msgs)
+    astra_common_interfaces_package(PACKAGE visualization_msgs
+        UPSTREAM astra_common_interfaces__std_msgs astra_common_interfaces__geometry_msgs
+                 astra_common_interfaces__sensor_msgs)
+    astra_common_interfaces_package(PACKAGE shape_msgs
+        UPSTREAM astra_common_interfaces__geometry_msgs)
+    astra_common_interfaces_package(PACKAGE diagnostic_msgs
+        UPSTREAM astra_common_interfaces__std_msgs)
+
+`UPSTREAM` 只列直接 import 的目标（builtin_interfaces 由上游的传递闭包带进来），与 §4 的表
+一一对应。
 
 每个调用展开成：
 
     astra_generate_idl_types(TARGET astra_common_interfaces__<package>
-        IDLS <该包 msg/*.idl 全部 30/33/27/8/2 个>
+        IDLS <该包 msg/*.idl 全部 2/30/33/27/8/1/4/12/4/3 个>
         INCLUDE_DIRS <模块根>          # #include "std_msgs/msg/Header.idl" 的解析根
         IDL_DEPENDS <上游目标...>      # 跨包 include：-I、生成头目录、链接、构建顺序
         PACKAGE <package>              # share/astra/types/<package>/
@@ -237,29 +314,41 @@ include 接口同样把生成目录与 vendored Cyclone 路径摘掉（`astra_pa
 
 ## 6. 注册表与打包
 
-五个 .deb，一个包一个：
+十个 .deb，一个包一个：
 
-    astra-builtin-interfaces   2 个类型   share/astra/types/builtin_interfaces/
-    astra-std-msgs            30 个类型   share/astra/types/std_msgs/
-    astra-geometry-msgs       33 个类型   share/astra/types/geometry_msgs/
-    astra-sensor-msgs         27 个类型   share/astra/types/sensor_msgs/
-    astra-nav-msgs             8 个类型   share/astra/types/nav_msgs/
+    astra-builtin-interfaces    2 个类型   share/astra/types/builtin_interfaces/
+    astra-std-msgs             30 个类型   share/astra/types/std_msgs/
+    astra-geometry-msgs        33 个类型   share/astra/types/geometry_msgs/
+    astra-sensor-msgs          27 个类型   share/astra/types/sensor_msgs/
+    astra-nav-msgs              8 个类型   share/astra/types/nav_msgs/
+    astra-stereo-msgs           1 个类型   share/astra/types/stereo_msgs/
+    astra-trajectory-msgs       4 个类型   share/astra/types/trajectory_msgs/
+    astra-visualization-msgs   12 个类型   share/astra/types/visualization_msgs/
+    astra-shape-msgs            4 个类型   share/astra/types/shape_msgs/
+    astra-diagnostic-msgs       3 个类型   share/astra/types/diagnostic_msgs/
 
 `packaging/build_debs.py` 的 `MODULE_DIRS` 里只有目录 `astra_common_interfaces`，
-`MODULE_COMPONENTS` 说这个目录有五个 install COMPONENT，于是五个 COMPONENT 各自
+`MODULE_COMPONENTS` 说这个目录有十个 install COMPONENT，于是十个 COMPONENT 各自
 `cmake --install --component` 进一个 .deb，包名由 COMPONENT 推出（`astra_std_msgs` →
-`astra-std-msgs`）。**每个 .deb 只装自己的注册表**：注册表按 `PACKAGE` 目录安装
-（`REGISTRY_COMPONENT`），`astra-idl` 的 .deb 里没有这些目录，五个包之间也互不覆盖。
+`astra-std-msgs`，`astra_visualization_msgs` → `astra-visualization-msgs`）。**每个 .deb
+只装自己的注册表**：注册表按 `PACKAGE` 目录安装
+（`REGISTRY_COMPONENT`），`astra-idl` 的 .deb 里没有这些目录，十个包之间也互不覆盖。
 
 **包间依赖要显式声明**：`libastra_common_interfaces__sensor_msgs.so` 自己编译了 import 来的
 std/geometry/builtin 类型吗？没有——但它的**生成头**要 include 上游的生成头，而头是被编译的、
 不是被链接的，ELF 里看不出来（`depends` 因此不能只信 `objdump`）。`build_debs.py` 的
 `RUNTIME_DEPENDS` 如实表达这条链：
 
-    astra_std_msgs      → astra-builtin-interfaces
-    astra_geometry_msgs → astra-std-msgs, astra-builtin-interfaces
-    astra_sensor_msgs   → astra-std-msgs, astra-geometry-msgs, astra-builtin-interfaces
-    astra_nav_msgs      → astra-std-msgs, astra-geometry-msgs, astra-builtin-interfaces
+    astra_std_msgs           → astra-builtin-interfaces
+    astra_geometry_msgs      → astra-std-msgs, astra-builtin-interfaces
+    astra_sensor_msgs        → astra-std-msgs, astra-geometry-msgs, astra-builtin-interfaces
+    astra_nav_msgs           → astra-std-msgs, astra-geometry-msgs, astra-builtin-interfaces
+    astra_stereo_msgs        → astra-std-msgs, astra-sensor-msgs, astra-builtin-interfaces
+    astra_trajectory_msgs    → astra-std-msgs, astra-geometry-msgs, astra-builtin-interfaces
+    astra_visualization_msgs → astra-std-msgs, astra-geometry-msgs, astra-sensor-msgs,
+                               astra-builtin-interfaces
+    astra_shape_msgs         → astra-geometry-msgs, astra-builtin-interfaces
+    astra_diagnostic_msgs    → astra-std-msgs, astra-builtin-interfaces
 
 反证（§7 最后一条）：只装 `astra-std-msgs` 不装 `astra-builtin-interfaces` 时，
 `std_msgs/msg/header.hpp` 的 `#include "builtin_interfaces/msg/time.hpp"` 找不到文件，
@@ -267,7 +356,7 @@ std/geometry/builtin 类型吗？没有——但它的**生成头**要 include �
 
 ## 7. 测试
 
-五个 CTest，一个包一个（`<package> 的 test/test_<package>.cc`），每个三组断言：
+十个 CTest，一个包一个（`<package> 的 test/test_<package>.cc`），每个三组断言：
 
 | CTest | 往返（含跨包嵌套） | `m_typename` | 注册表 |
 |---|---|---|---|
@@ -276,6 +365,11 @@ std/geometry/builtin 类型吗？没有——但它的**生成头**要 include �
 | `astra_geometry_msgs.idl_package` | `PoseWithCovariance`（嵌套 Pose/Point/Quaternion + `std::array<double,36>`）、`PoseArray`（sequence of nested） | `geometry_msgs::msg::Pose` | 33 条，上游计数 0 |
 | `astra_sensor_msgs.idl_package` | `Image`（含 Header → Time，`sequence<uint8>` 像素）、`PointCloud2`（嵌套 PointField sequence） | `sensor_msgs::msg::Image` | 27 条，上游计数 0 |
 | `astra_nav_msgs.idl_package` | `Odometry`（Header + PoseWithCovariance + TwistWithCovariance，逐字段相等）、`Path` | `nav_msgs::msg::Odometry` | 8 条，上游计数 0 |
+| `astra_stereo_msgs.idl_package` | `DisparityImage`（Header + import 的 `sensor_msgs::msg::Image`/`RegionOfInterest` + 6 个 float） | `stereo_msgs::msg::DisparityImage` | 1 条，上游计数 0 |
+| `astra_trajectory_msgs.idl_package` | `JointTrajectory`（Header + `sequence<string>` + 两点 `JointTrajectoryPoint`，逐点比 positions/velocities/accelerations/effort 与 Duration）、`MultiDOFJointTrajectoryPoint`（Transform/Twist） | `trajectory_msgs::msg::JointTrajectory` | 4 条，上游计数 0 |
+| `astra_visualization_msgs.idl_package` | `Marker`（Pose + Duration + CompressedImage + `sequence<UVCoordinate>` + MeshFile）、`MarkerArray` | `visualization_msgs::msg::Marker` | 12 条，上游计数 0 |
+| `astra_shape_msgs.idl_package` | `Mesh`（`sequence<MeshTriangle>` + `sequence<Point>`）、`Plane`（`std::array<double,4>`）、`SolidPrimitive`（有界序列 + Polygon） | `shape_msgs::msg::Mesh` | 4 条，上游计数 0 |
+| `astra_diagnostic_msgs.idl_package` | `DiagnosticArray`（Header + 两条 DiagnosticStatus + 每条两个 KeyValue） | `diagnostic_msgs::msg::DiagnosticArray` | 3 条，上游计数 0 |
 
 跨包"用的是一个类型而不是副本"用 `static_assert(std::is_same<decltype(...)>) 钉住`：
 `Header::stamp` 是 `builtin_interfaces::msg::Time`、`Odometry::pose` 是
@@ -285,7 +379,7 @@ std/geometry/builtin 类型吗？没有——但它的**生成头**要 include �
 注册表断言读的是**构建树里那份 index.json**（安装时原样拷贝），所以"测试里的计数"和
 ".deb 里的内容"不会漂移。跑法：
 
-    ctest --test-dir build-ci -R "astra_(builtin_interfaces|std_msgs|geometry_msgs|sensor_msgs|nav_msgs)\.idl_package" --output-on-failure
+    ctest --test-dir build-ci -R "astra_(builtin_interfaces|std_msgs|geometry_msgs|sensor_msgs|nav_msgs|stereo_msgs|trajectory_msgs|visualization_msgs|shape_msgs|diagnostic_msgs)\.idl_package" --output-on-failure
 
 **注意：同一时刻只跑一棵树的 ctest**——DDS 域会互相踩。
 
@@ -294,16 +388,20 @@ std/geometry/builtin 类型吗？没有——但它的**生成头**要 include �
 1. **四个成员名带尾部下划线**（§2.3）。这是 Cyclone IDL 编译器的硬限制（ROS 2 自己的 .idl
    同样被拒），修法只有改上游编译器或改名字；线上字节不受影响。
 2. **不安装 .idl**：消费者能 `#include "std_msgs/msg/header.hpp"`，但无法在自己的 .idl 里写
-   ``#include "std_msgs/msg/Header.idl"` 并引用 `std_msgs::msg::Header`（那需要把这 100 个
+   ``#include "std_msgs/msg/Header.idl"` 并引用 `std_msgs::msg::Header`（那需要把这 124 个
    .idl 装到 `share/astra/idl/`）。要做的话，安装一份 `<prefix>/share/astra/idl/` 并在
    `astraConfig.cmake` 里把它加进 `INCLUDE_DIRS` 即可，生成本身不用改。
-3. **`const` 只有 C 投影**：六个 `*_Constants` 模块（BatteryState、JoyFeedback、NavSatFix、
-   NavSatStatus、PointField、Range）照抄进 .idl，idlc 会输出 `#define`，但 C++ 类型上没有
+3. **`const` 只有 C 投影**：十四个 `*_Constants` 模块（BatteryState、JoyFeedback、NavSatFix、
+   NavSatStatus、PointField、Range、ImageMarker、InteractiveMarkerControl、
+   InteractiveMarkerFeedback、InteractiveMarkerUpdate、Marker、MenuEntry、SolidPrimitive、
+   DiagnosticStatus）照抄进 .idl，idlc 会输出 `#define`，但 C++ 类型上没有
    对应的 `static constexpr` 成员——生成器的 C++ 投影还不支持常量（`astra_idl` 的能力缺口）。
+   `Marker::ARROW`、`SolidPrimitive::BOX` 这类名字目前只在 C 投影（`#define`）里有，
+   C++ 消费方得自己抄常量值。
 4. **注册表的 `idl_file` 字段**：idlc 前端用 "在源码文本里搜索 `struct <Name>`" 定位声明，
    转义标识符（`struct _String`）搜不到，于是那 10 个类型的 `idl_file` 落到本包第一个输入
    文件上。**只影响这个说明字段**：条目、schema、路径都在本包目录内，合并后也没有重复。
-5. **继续加包（`rcl_interfaces`、`actionlib_msgs`、`trajectory_msgs` …）**：同样的配方，
+5. **继续加包（`rcl_interfaces`、`actionlib_msgs`、`lifecycle_msgs` …）**：同样的配方，
    一步不多——
    1. 建目录 `<package>/msg/`，从 rosidl 生成的 .idl 逐字段抄（一个消息一个文件，
       文件名照抄）；
