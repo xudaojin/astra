@@ -205,7 +205,7 @@ main() {
     fi
 
     step "configure"
-    cmake -S "${script_dir}" -B "${build_dir}" -G Ninja \
+    cmake -S "${script_dir}" -B "${build_dir}" -G "Unix Makefiles" \
         -DCMAKE_INSTALL_PREFIX="${install_prefix}" \
         -DCMAKE_BUILD_TYPE="${CMAKE_BUILD_TYPE:-RelWithDebInfo}"
 

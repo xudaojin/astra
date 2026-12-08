@@ -95,7 +95,7 @@ private:
     std::size_t limit_;
 };
 
-int main(int argc, char** argv)
+int main(const int argc, char** argv)
 {
     const std::size_t limit = SampleLimit(argc, argv);
     astra::init(argc, argv);
