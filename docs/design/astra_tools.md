@@ -75,7 +75,7 @@
 | `info <topic>` | 一个 topic 的类型、schema、端点计数与端点明细（GUID + 业务类型） | — |
 | `type <topic>...` | 每个 topic 的业务类型名，一行一个（`--json` 逐个 topic 一条记录） | — |
 | `echo <topic>` | **解码后的消息，默认 YAML**；`--raw` 打信封 + 字节 | `--count N`、`--raw`、`--field PATH`、`--yaml`/`--json`、`--no-arrived` |
-| `hz <topic>...` | **持续**订阅并统计到达速率（avg/min/max + 窗口内间隔数）：每 `--interval-ms` 给**每个 topic 打一行**，`Ctrl-C` 安静退出（码 0）；没有数据（或图上还没有该 topic）时每行一条 `no new message`，**不退出** | `--window N`（默认 10000：最近 N 个到达间隔）、`--interval-ms N`（默认 1000：打印节拍）、`--count N`（打满 N 行退出，默认不限）、`--json`（NDJSON，一行一个对象）、`--timeout-ms N`（可选失败边界，默认不等超时） |
+| `hz <topic>...` | **持续**订阅并统计到达速率（avg/min/max + 窗口内间隔数）：每 `--interval-ms` 给**每个 topic 打一行**，`Ctrl-C` 安静退出（码 0）；没有数据（或图上还没有该 topic）时每行一条 `no new message`，**不退出** | `--window N`（默认 10000：最近 N 个到达间隔）、`--interval-ms N`（默认 1000：打印节拍）、`--count N`（打满 N 行退出，默认不限）、`--json`（NDJSON，一行一个对象）、`--gap-reset-ms N`（断流阈值，默认自适应 `3 × max(1 s, 窗口平均间隔)`；≤0 关闭断流复位，§2.1.1）、`--timeout-ms N`（可选失败边界，默认不等超时） |
 
 `<topic>` 允许省略前导 `/`（`vehicle/state` 等价于 `/vehicle/state`），与 astra_rcl 的规范化规则一致。
 
@@ -89,6 +89,7 @@ astra topic echo /vehicle/state --count 1 --raw           # 信封 + 前 32 字�
 astra topic hz /vehicle/state /vehicle/odom --window 2000      # 最近 2000 个间隔，Ctrl-C 结束
 astra topic hz /vehicle/state --count 3 --interval-ms 500      # 每 500 ms 一行，打 3 行后退出
 astra topic hz /vehicle/state --json | jq -c '{rate_hz,samples,window}'  # NDJSON 流式消费
+astra topic hz /vehicle/state --gap-reset-ms 0                 # 对照实验：关闭断流复位
 ```
 
 **echo 的两种视图**：
@@ -153,6 +154,8 @@ payload bytes instead (installed types: astra::tools::test::Sample, ...)
 | --- | --- | --- |
 | topic 存在，这一行没有新样本 | `no new message` | `"status": "no_new_message"`；速率与 `samples` **保留窗口里的值**（不清零，见下） |
 | type/schema 还查不到（图上没有该 topic，或端点还没报身份） | `no new message (waiting for /t to appear)` | 同上，`type_name` 为 `""`，`samples` 为 0（窗口里还没有间隔） |
+| 这一行跨过一次中断（断流后的第一帧） | `stream resumed after 30.1 s` | `"status": "restarted"`；数字仍是**上一段**窗口的（见下面的断流复位） |
+| 复位后新一段只有 1 个间隔 | `warming up` | `"status": "warming_up"`；速率就是这 1 个间隔的倒数，不是 0.00 |
 
 命令**每 50 ms 轮询一次图**：topic 一出现就地建订阅、当行即开始测量，
 所以"先起 hz、后起发布者"不会白丢一次打印。连续多行没有数据**不会**让命令退出——
@@ -174,6 +177,40 @@ payload bytes instead (installed types: astra::tools::test::Sample, ...)
 **没有新样本的行不清零**：窗口是滑动窗口，一行只是"读一次窗口"，所以 topic 静默之后
 每行仍报窗口里的统计量，只是行尾多了 `no new message`、NDJSON 的 `status` 变成 `no_new_message`。
 "这条 topic 现在有没有数据"由 `status` 回答，不靠把数字改成 0 来回答。
+
+**断流复位：中断不是发布周期**
+
+窗口存的是**到达间隔**，"静默很久之后的第一帧"因此带来一个等于中断时长的间隔（1 Hz 停 30 s 就是一个
+30 s 的间隔）。它不是一个发布周期，而是"流断过、又回来了"的证据，必须挡在窗口外：
+
+| 环节 | 规则 |
+| --- | --- |
+| 判定 | 新样本取到时算 `delta = now - last_sample_time`；`delta > gap_threshold` 即中断 |
+| 丢间隔 | 这个 `delta` **不进窗口**；新的一段（epoch）从这一帧重新累积 |
+| 标注 | 这一行行尾 `stream resumed after 30.1 s`，NDJSON `status = "restarted"` |
+| 上一段 | 复位行本身仍报**上一段窗口**的数字（断流前的 RATE/SAMPLES）：新一段的第一个间隔到达时才清空旧窗口再入队，所以复位行不会退化成 0.00，两段也不会被平均到一起 |
+| 恢复首行 | 新一段只有 1 个间隔时速率就是 `1/该间隔`（不等窗口填满，也不是 0.00），`status = "warming_up"` |
+
+`gap_threshold` 默认**自适应**：`3 × max(1 s, 窗口内平均间隔)`；窗口为空（刚启动、还没有
+任何间隔）时就是 `3 × 1 s = 3 s`。三条理由：
+
+- 下限 1 s 挡的是"高频 topic 抖一下"：20 Hz 的 200 ms 停顿仍是它的一个慢间隔，不是中断；
+- 3 倍周期挡的是"慢 topic 的正常间隔"：0.1 Hz 每 10 s 一帧的 topic 不该每 10 s 断一次；
+- **1 s 的下限也乘 3**，因为 1 Hz topic 的周期正好等于 1 s：阈值若停在 1 s，健康 1 Hz 流的每个间隔都会
+  被判成中断（实测就是这么翻车的），所以下限是"一个周期的量级"，不是阈值本身。
+
+`--gap-reset-ms N` 显式覆盖：`N > 0` 就是 N 毫秒，`N ≤ 0` **关闭**断流复位（对照实验用）。
+关闭之后那个 30 s 的间隔照旧进窗口：1 Hz 的流会掉到 **0.14~0.30 Hz**，并且要几十行才慢慢爬回来——这正是
+这个功能要解决的问题，也是用例里必须同时断言的那组对照数字（§6 `astra_tools.python_hz_resume`）。
+
+`status` 因此是四个值：`ok`（这一行有新样本，窗口至少 2 个间隔）、`no_new_message`
+（这一行没有新样本，数字保留）、`restarted`（这一行跨过一次中断）、`warming_up`
+（复位后的新一段只有 1 个间隔）。
+
+**为什么和 `ros2 topic hz` 不一样**：它把同样的中断间隔也塞进窗口，但（a）窗口默认 10000 个样本，
+一个离群值只占万分之一；（b）**中断期间它什么都不打印**，用户根本看不到中间那段。我们两条都不同：用户要求
+"没数据也每秒打一行 `no new message`"，所以中断期每行都在打，恢复时那个大间隔会立刻污染小窗口，
+并且肉眼可见地持续几十行。结论是**显式复位**，而不是靠大窗口稀释、靠沉默掩盖。
 
 **低频 topic 不会出现假精度**：2 Hz 的 topic 配 `--interval-ms 1000`，窗口一行一行累积
 （1 → 3 → 5 → 7 个间隔……），`MIN/MAX` 因此稳定在真实间隔（500 ms → 2 Hz）附近；
@@ -227,6 +264,7 @@ TOPIC                RATE (Hz)  MIN (Hz)  MAX (Hz)  SAMPLES
 | 多 topic | 一次一个 | 一次多个，每行每个 topic 一行 |
 | 默认行为 | 持续打印，Ctrl-C 退出 | 相同：Ctrl-C 安静退出（码 0） |
 | 没有数据 | 什么都不打，一直等 | 每行一条 `no new message`（`samples` 保留），也不退出 |
+| 断流后恢复 | 中断间隔进窗口，靠 10000 的窗口稀释；中断期间**不打印**，用户看不到代价 | **显式复位**：超过阈值的间隔丢弃、窗口从新一段累积，行标注 `stream resumed after …` / `status=restarted`（与 ROS 2 的差异见 §2.1.1） |
 | 图里还没有该 topic | 无限等（没有任何输出） | 每行 `no new message (waiting for …)`，出现即开始测量 |
 | 脚本化终止 | 无（只能 Ctrl-C / `timeout`） | `--count N`：打满 N 行退码 0 |
 | 机器可读 | 无 | `--json` → NDJSON，一行一个对象，带 `status` |
@@ -650,7 +688,7 @@ TOPIC               RATE (Hz)  MIN (Hz)  MAX (Hz)  SAMPLES
 | `topic info` | `{"name","type_name","schema","publishers","subscribers","qos":null,"endpoints":[{"guid","is_publisher","type_name","schema"}...]}` |
 | `topic echo` | 解码：`{"topic","type_name","schema","seq","stamp","arrived"?,"message"}`；`--raw`：`{...,"bytes","hex"}` |
 | `topic echo --field` | 该值的 JSON |
-| `topic hz` | **NDJSON**：每行每 topic 一个对象 `{"topic","type_name","samples","window","interval_ms","rate_hz","min_rate_hz","max_rate_hz","mean_interval_ms","min_interval_ms","max_interval_ms","status"}`；`window` 是样本窗口上限、`interval_ms` 是打印节拍、`samples` 是窗口里的间隔数，`status` 是 `ok` 或 `no_new_message`（`--count` 限制行数，§2.1.1） |
+| `topic hz` | **NDJSON**：每行每 topic 一个对象 `{"topic","type_name","samples","window","interval_ms","rate_hz","min_rate_hz","max_rate_hz","mean_interval_ms","min_interval_ms","max_interval_ms","status"}`；`window` 是样本窗口上限、`interval_ms` 是打印节拍、`samples` 是窗口里的间隔数，`status` 是 `ok` / `no_new_message` / `restarted` / `warming_up`（`--count` 限制行数，§2.1.1） |
 | `node list` | `{"nodes":[{"name","pid","host","endpoints","backend","domain"}...]}` |
 | `node info` | `{"name","pid","host","backend","domain","endpoints":[{"topic","type_name","is_publisher"}...]}` |
 | `node kill` | `{"name","pid","host","signal":"SIGTERM","sent":true}` |
@@ -791,6 +829,7 @@ node 用例还要第二个根：心跳类型是 `astra_rclcpp` 的包（`share/a
 | `astra_tools.python_yaml` | YAML 渲染：嵌套、序列、引号、null、空容器 |
 | `astra_tools.python_codec_consistency` | **防漂移**：同一 payload，`astra_rclpy.codec` 与 C++ `TypeSupport<T>::Deserialize` 的字段值必须相同 |
 | `astra_tools.python_cli` | `list/info/type/echo(--raw/--field/--json)/hz`（`hz` 与 `type` 都是多 topic；`hz` 还覆盖样本窗口（`--count 3` 恰好 3 行、速率 19~21、`SAMPLES` 随窗口增长且不超过 `--window`、`--window 0/-5/abc` 退 2、2 Hz topic 的 MIN/MAX 稳定在真实间隔附近）、NDJSON 每行一个对象含 `status`/`window`/`interval_ms`、无 `--timeout-ms` 时 SIGINT 退码 0 且无 traceback、静默 topic 与"图里还没有"的 `no new message` 行、"先起 hz 后起发布者"会自动开始测量、topic 静默后仍保留上次统计、显式 `--timeout-ms` 无数据退 1）、`node list/info/kill`（真进程 + 真 SIGTERM）、端点类型名与心跳注册表文档的一致性、注册表缺失、未知 topic/节点、用法错误 |
+| `astra_tools.python_hz_resume` | **断流复位**（§2.1.1）：1 Hz 夹具先跑 5 s、静默 4 s、再跑，默认阈值下健康段的每一行都是 0.9~1.1（1 Hz 的周期正好等于 1 s 的下限，误判会在这里露出来）、`no new message` 行仍在、复位行只有一行且 `status=restarted`、恢复后每一行（含 `warming_up`）都是 0.9~1.1 而不是 0.00；`--gap-reset-ms 0` 的同一中断下速率掉到 0.8 以下（对照组：证明复位改变了结果）；20 Hz 的 200 ms 停顿不触发复位且保持 19~21；`--window 50` 的健康 20 Hz 仍是 19~21；`--gap-reset-ms 1500` 与自适应阈值对同一次 2 Hz 中断给出相反结论（1500 复位，自适应 3 s 不复位），证明显式阈值真的覆盖了自适应 |
 | `astra_tools.python_completion` | 补全：静态候选（分组/子命令/选项、前缀过滤、`--domain-id` 缺值不出候选）、动态候选（夹具发布者的 topic 出现在 `topic echo <TAB>` 的答案里）、空域 Tab 不等待（冷启动含开域 <1 s）且退 0、bundled `astra.bash` 在真 bash（`--norc -i`）里填 `COMPREPLY`、argcomplete 路径（装了才跑，否则跳过） |
 | `astra_tools.python_daemon` | **daemon**（§3.8）：`start/status/stop` 一轮的真实输出与退出码、socket 0600 且目录 0700、`start` 幂等、没 daemon 时 `stop` 也是一句回答、命令自动拉起（第一次直连 + 之后毫秒级）、协议八条 op、坏请求不打死服务、SIGKILL 后的死 socket 被下一条命令替换、**温补全 10 次与 `topic list` 10 次各 ≤400 ms**（宽松上限抗 CI 抖动，真实值写在断言信息里）、**node 补全 5/5 命中**、daemon 不把自己列进节点表、**daemon 与 `--no-daemon` 两条路径逐项相等**（topic 列表/计数/端点/类型/节点）、`--no-daemon` 不拉起任何进程；**5 个 start 并发只有 1 个 daemon 进程**（按 `/proc` 的 cmdline 数，全部退码 0）、**陈旧 socket 文件（有文件、无进程）被删掉后重试一次即恢复**、**起不来的 start 报错带日志路径与最后 10 行** |
 | `astra_tools.installed_prefix` | **安装后可用**：`cmake --install` 到构建目录下的临时前缀，只设 `PATH`/`PYTHONPATH`/`LD_LIBRARY_PATH` 指向它，跑装好的 `bin/astra topic list`（空域也退码 0）；同时断言 bindir 只有 `astra`，旧的 `astra-topic`/`astra-node` 不在 |
@@ -801,7 +840,8 @@ node 用例还要第二个根：心跳类型是 `astra_rclcpp` 的包（`share/a
 
 **domain 分配**（现行：见"测试用的 DDS domain 分配"表）：`131`/`132`/`133` 是 CLI（codec、node、
 kill），`134`/`135`/`136` 是补全（发布者、空域、节点预算），`137`/`138`/`139`/`140` 是 daemon
-（温查询、空域与协议、生命周期、**并发拉起**），每个用例类一个 domain，`ctest -j` 并发不互相污染。
+（温查询、空域与协议、生命周期、**并发拉起**），`141` 是断流复位（`python_hz_resume`），
+每个用例类一个 domain，`ctest -j` 并发不互相污染。
 
 daemon 那四个 domain 是**独占**的：`astra_tools.python_daemon` 里有"两条路径逐项相等"的对照用例，
 同域里还有别的进程发 topic 就会让它变成假失败；`140` 更严——它数"这个 socket 有几个 daemon 进程"，
@@ -874,7 +914,7 @@ ctest --test-dir build-tools -R '^astra_tools\.' --output-on-failure
 | `astra topic echo <t>` | `ros2 topic echo <t>` | 都默认打解码后的 YAML；astra 的类型来自安装的类型注册表，找不到就报错（ROS 2 是"消息包没装"） |
 | `astra topic echo <t> --raw` | `ros2 topic echo --raw` | 都打原始字节；astra 额外给信封字段（seq/stamp/bytes） |
 | `astra topic echo <t> --field X` | `ros2 topic echo --field X` | 同语义；astra 支持 `a.b.0.c` 形式的点号+下标路径 |
-| `astra topic hz <t>...` | `ros2 topic hz <t>` | 两者都是持续刷新、Ctrl-C 退出、没有数据时不退出，窗口都是"最近 N 个到达间隔"；astra 每行打 avg/min/max/间隔数、打印节拍可调（`--interval-ms`）、支持多 topic、`--count`、NDJSON 与显式 `--timeout-ms` 失败边界（逐条差异见 §2.1.1） |
+| `astra topic hz <t>...` | `ros2 topic hz <t>` | 两者都是持续刷新、Ctrl-C 退出、没有数据时不退出，窗口都是"最近 N 个到达间隔"；astra 每行打 avg/min/max/间隔数、打印节拍可调（`--interval-ms`）、支持多 topic、`--count`、NDJSON 与显式 `--timeout-ms` 失败边界；断流后**显式复位**（`--gap-reset-ms`），ROS 2 靠大窗口稀释且中断期不打印（逐条差异见 §2.1.1） |
 | `astra node list` | `ros2 node list` | astra 多 pid/host/端点数 |
 | `astra node info <n>` | `ros2 node info <n>` | astra 只列端点（topic+类型+pub/sub）；ROS 2 还列服务/动作/参数 |
 | `astra node kill <n> --yes` | **无对应**（`ros2 node kill` 不存在） | ROS 2 里靠 `kill <pid>`；astra 工具直接按节点名解析出 pid 再发信号，只对本机 |
@@ -905,7 +945,7 @@ domain 是 CTest 之间的**共享资源**：两个用例用同一个 domain 会
 | 2–10 | 早期模块的端到端用例（`astra_rcl`、`astra_rclcpp`、`examples`） |
 | 41–53 | `astra_tools` 早期的 CLI 用例（历史，已并入下表） |
 | 60–79 | `astra_rmw*` 后端契约 / 互通 / 跨进程用例 |
-| 131–140 | **`astra_tools` 专用块**（CLI 131–133、补全 134–136、daemon 137–140） |
+| 131–141 | **`astra_tools` 专用块**（CLI 131–133、补全 134–136、daemon 137–140、断流复位 141） |
 
 规则：**新增用例先查这张表**，取一个没人用的号；domain ≥187 会落到临时端口区间（`7400+250*domain`），
 在容器/受限网络里可能 bind 失败（docs/03 D15），不要用。

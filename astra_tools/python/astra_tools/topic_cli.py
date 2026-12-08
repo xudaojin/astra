@@ -30,7 +30,10 @@ Five subcommands, in the shape ros2 offers them:
 * hz     the publishing rate of each named topic: one row per topic every
          --interval-ms, over the newest --window arrival intervals, until --count
          rows are printed or the operator interrupts it (the shape of ros2 topic
-         hz, whose window counts messages as well).
+         hz, whose window counts messages as well). An arrival interval longer than
+         the interrupt threshold (three periods, and never less than three seconds) is
+         not a publishing period but an outage: it is dropped and the window starts a
+         new epoch (section 2.1.1).
 
 Everything above the codec is astra_rclpy: the context, the node, the graph queries,
 the type registry and the decoder all come from that package, and the commands below
@@ -176,6 +179,16 @@ def _interval(text):
     return _positive_integer(text, "interval")
 
 
+def _gap_reset(text):
+    """--gap-reset-ms: the interrupt threshold in ms, 0 or less switches the reset off."""
+    try:
+        return int(text, 10)
+    except ValueError:
+        raise argparse.ArgumentTypeError(
+            "'%s' is not a gap in milliseconds (0 or a negative value switches the "
+            "reset off)" % text)
+
+
 def populate(parser):
     """Add the commands and the options of astra topic to the parser.
 
@@ -231,6 +244,15 @@ def populate(parser):
         "--window", "-w", type=_window, default=_DEFAULT_WINDOW, metavar="WINDOW",
         help="window size, in number of messages, for calculating the rate "
              "(default %d)" % _DEFAULT_WINDOW)
+    hz_options.add_argument(
+        "--gap-reset-ms", type=_gap_reset, default=None, metavar="MS",
+        help="interrupt threshold: an arrival interval longer than MS starts a new "
+             "epoch -- the interval is dropped and the window is cleared; 0 or less "
+             "switches the reset off. Default: adaptive, %d x the larger of %d ms and "
+             "the mean interval of the window (the window keeps the epoch a reset "
+             "ended until the new one starts, so a resume is judged against the period "
+             "that stream had)"
+             % (_GAP_RESET_FACTOR, _DEFAULT_GAP_RESET_MS))
     hz_options.add_argument(
         "--interval-ms", type=_interval, default=_DEFAULT_INTERVAL_MS, metavar="MS",
         help="how often a row is printed, in ms (default %d)"
@@ -671,6 +693,31 @@ _HZ_NO_MESSAGE = "no_new_message"
 _HZ_NO_MESSAGE_TEXT = "no new message"
 _HZ_WAITING_TEXT = "no new message (waiting for %s to appear)"
 
+#: The floor of the adaptive interrupt threshold, in milliseconds: no arrival interval
+#: shorter than this can be an interruption, whatever the topic publishes. It is a
+#: scale, not the threshold: _GAP_RESET_FACTOR multiplies it too, so a 1 Hz topic --
+#: whose period is exactly one floor -- does not report its own period as an outage.
+_DEFAULT_GAP_RESET_MS = 1000
+
+#: The factor of the adaptive threshold: an interruption is at least three periods long,
+#: one period being the mean arrival interval the window holds. Three, because a topic
+#: that publishes every ten seconds must not be "interrupted" every ten seconds, and
+#: because the one second floor times this factor (3 s) is safely above the period of a
+#: 1 Hz topic -- whose period is exactly the floor.
+_GAP_RESET_FACTOR = 3.0
+
+#: The statuses of a row that reports the shape of the stream rather than only its rate:
+#: the row that ends an interruption ("restarted", with the length of the gap), and the
+#: rows whose rate rests on a single interval until the window holds two ("warming_up",
+#: which is a real number and not 0.00 -- a resumed 1 Hz stream reads 1.00 Hz at once).
+_HZ_RESTARTED = "restarted"
+_HZ_WARMING_UP = "warming_up"
+
+#: The human readable suffix of those two rows. The wording of the first one is fixed:
+#: "stream resumed after 30.1 s".
+_HZ_RESTARTED_TEXT = "stream resumed after %.1f s"
+_HZ_WARMING_TEXT = "warming up"
+
 
 class _StopRequest(object):
     """A SIGINT that only raises a flag (section 3.4).
@@ -715,16 +762,20 @@ class _HzReader(object):
     never costs a sample (section 2.1.1).
     """
 
-    __slots__ = ("name", "topic", "reader", "intervals", "last", "arrived", "deadline",
-                 "reported")
+    __slots__ = ("name", "topic", "reader", "intervals", "total", "last", "arrived",
+                 "deadline", "reported", "gap_reset_ms", "restarted_after", "warming",
+                 "clearing")
 
-    def __init__(self, name, window, timeout_ms):
+    def __init__(self, name, window, timeout_ms, gap_reset_ms):
         self.name = name
         self.topic = None
         self.reader = None
         #: The newest @p window arrival intervals, in seconds: what the rates average
         #: over. A deque, so the oldest interval leaves as the newest one arrives.
         self.intervals = collections.deque(maxlen=window)
+        #: The sum of the intervals the window holds, kept as they come and go: the
+        #: adaptive threshold then costs no pass over a window of ten thousand samples.
+        self.total = 0.0
         #: The take time (ns) of the newest sample, or None until the first one arrives.
         self.last = None
         #: Samples taken since the previous row: what tells a quiet row from a busy one.
@@ -733,6 +784,18 @@ class _HzReader(object):
         self.deadline = (None if timeout_ms is None
                          else toolkit.now_ms() + max(0, timeout_ms))
         self.reported = False
+        #: --gap-reset-ms as given: None is the adaptive threshold, 0 or less switches
+        #: the reset off, a positive value is the threshold in milliseconds.
+        self.gap_reset_ms = gap_reset_ms
+        #: The length (s) of the interruption the previous sample ended, until the row
+        #: that reports it consumes it: what makes that row name the gap.
+        self.restarted_after = None
+        #: True from an interruption until the window holds two intervals again: the
+        #: rate of a one interval window is that interval, so the row says so.
+        self.warming = False
+        #: True when an interruption ended the epoch the window holds: the first
+        #: interval of the new one drops it (see _remember).
+        self.clearing = False
 
     def attach(self, node):
         """Create the reader once the graph can describe this topic."""
@@ -762,6 +825,13 @@ class _HzReader(object):
 
         A sample's interval is the time since the previous take, so whatever the queue
         held back arrives as the short intervals it arrived with.
+
+        An interval longer than the interrupt threshold is not a publishing period: the
+        stream stopped and started again, so that interval is dropped and the next
+        interval starts a new epoch of the window. Keeping it would make a 1 Hz topic
+        that paused for thirty seconds average a thirty second interval over a window
+        that holds a handful of one second ones -- the wrong rate for as many rows as
+        the window needs to flush it (section 2.1.1).
         """
         taken = False
         for _ in range(_READER_CAPACITY):
@@ -769,11 +839,69 @@ class _HzReader(object):
                 break
             arrived_at = time.monotonic_ns()
             if self.last is not None:
-                self.intervals.append((arrived_at - self.last) / 1e9)
+                interval = (arrived_at - self.last) / 1e9
+                if not self._interrupted(interval):
+                    self._remember(interval)
             self.last = arrived_at
             self.arrived += 1
             taken = True
         return taken
+
+    def _interrupted(self, interval):
+        """Start a new epoch if @p interval is an interruption; True when it did."""
+        threshold = self.gap_threshold()
+        if threshold is None or interval <= threshold:
+            return False
+        self.restarted_after = interval
+        self.warming = True
+        self.clearing = True
+        return True
+
+    def _remember(self, interval):
+        """Append one arrival interval, keeping the sum in step with the deque.
+
+        The window an interruption ended is dropped here, with the first interval of the
+        new epoch, not when the interruption was recognised: between the two the rows
+        keep reporting the rate of the epoch that ended -- the numbers the stream had
+        before it went quiet -- and the row that names the gap is never a 0.00 row. No
+        measurement mixes the epochs, because the clear precedes the append.
+        """
+        if self.clearing:
+            self.intervals.clear()
+            self.total = 0.0
+            self.clearing = False
+        if len(self.intervals) == self.intervals.maxlen:
+            self.total -= self.intervals[0]
+        self.intervals.append(interval)
+        self.total += interval
+        if self.warming and len(self.intervals) > 1:
+            self.warming = False
+
+    def mean_interval(self):
+        """The mean arrival interval (s) of the window, or None while it is empty."""
+        if not self.intervals:
+            return None
+        return self.total / len(self.intervals)
+
+    def gap_threshold(self):
+        """The interval (s) that separates a period from an interruption, or None.
+
+        An explicit --gap-reset-ms of 0 or less switches the reset off and answers None;
+        an explicit positive one is the threshold as given. Without the option the
+        threshold is _GAP_RESET_FACTOR periods, one period being the larger of
+        _DEFAULT_GAP_RESET_MS and the mean interval of the window -- which the window
+        still holds right after an interruption ended the epoch before it, and which a
+        stream that has measured nothing yet does not have.
+
+        The floor alone would be a trap at exactly 1 Hz: one second is both the floor and
+        the period there, so the threshold could not tell a period from an interruption
+        and every interval of a healthy 1 Hz stream would start a new epoch.
+        """
+        if self.gap_reset_ms is not None:
+            return self.gap_reset_ms / 1e3 if self.gap_reset_ms > 0 else None
+        floor = _DEFAULT_GAP_RESET_MS / 1e3
+        mean = self.mean_interval()
+        return _GAP_RESET_FACTOR * max(floor, mean if mean is not None else 0.0)
 
     def overdue(self):
         """True when an explicit --timeout-ms passed without a single sample."""
@@ -803,7 +931,7 @@ def _drain(entries):
 
 
 def _measure(entry, options):
-    """One row of one topic: the table line and the NDJSON object of the same numbers.
+    """One row of one topic: its numbers, and the note a human readable row carries.
 
     The window is the newest --window arrival intervals of this topic (section 2.1.1):
     rate = 1/mean(interval), min = 1/max(interval), max = 1/min(interval), and samples
@@ -814,8 +942,13 @@ def _measure(entry, options):
     A row without a single new sample does not clear the measurement: the intervals stay
     in the window, the row reports the numbers they give and status no_new_message, so a
     topic that went quiet still shows what it did before it went quiet.
+
+    Returns (row, note). The note is what the table row says after its numbers: the
+    length of the interruption this row ends ("stream resumed after 30.1 s", status
+    restarted), or the warming up marker of a row whose window a reset just cleared.
     """
     arrived, entry.arrived = entry.arrived, 0
+    restarted, entry.restarted_after = entry.restarted_after, None
     row = {"topic": entry.name,
            "type_name": entry.topic.type_name if entry.topic is not None else "",
            "samples": len(entry.intervals),
@@ -828,8 +961,16 @@ def _measure(entry, options):
            "min_interval_ms": 0.0,
            "max_interval_ms": 0.0,
            "status": "ok" if arrived else _HZ_NO_MESSAGE}
+    if restarted is not None:
+        # The row that ends an interruption says so, and it names the gap: the numbers
+        # beside it are the last ones the epoch that ended measured, because the window
+        # is cleared by the first interval of the new epoch (_HzReader._remember).
+        row["status"] = _HZ_RESTARTED
+    elif arrived and entry.warming:
+        # One interval is a measurement (1/interval) but not an average: say both.
+        row["status"] = _HZ_WARMING_UP
     if entry.intervals:
-        mean = sum(entry.intervals) / len(entry.intervals)
+        mean = entry.mean_interval()
         shortest = min(entry.intervals)
         longest = max(entry.intervals)
         row["rate_hz"] = 1.0 / mean if mean > 0.0 else 0.0
@@ -838,7 +979,11 @@ def _measure(entry, options):
         row["mean_interval_ms"] = mean * 1e3
         row["min_interval_ms"] = shortest * 1e3
         row["max_interval_ms"] = longest * 1e3
-    return row
+    if restarted is not None:
+        return row, _HZ_RESTARTED_TEXT % restarted
+    if row["status"] == _HZ_WARMING_UP:
+        return row, _HZ_WARMING_TEXT
+    return row, None
 
 
 def _row_cells(row):
@@ -878,12 +1023,14 @@ def _table_formatter(entries):
 def _print_row_set(entries, options, render):
     """One row per topic: the table line, or one NDJSON object of the same numbers."""
     for entry in entries:
-        row = _measure(entry, options)
+        row, note = _measure(entry, options)
         if options.json:
             sys.stdout.write(json.dumps(row) + "\n")
             continue
         line = render(_row_cells(row))
-        if row["status"] == _HZ_NO_MESSAGE:
+        if note is not None:
+            line = line.rstrip("\n") + "  " + note + "\n"
+        elif row["status"] == _HZ_NO_MESSAGE:
             marker = (_HZ_WAITING_TEXT % entry.name if entry.reader is None
                       else _HZ_NO_MESSAGE_TEXT)
             line = line.rstrip("\n") + "  " + marker + "\n"
@@ -956,8 +1103,8 @@ def _command_hz(options):
     context = _context(options)
     try:
         node = context.create_node("astra_tools_hz")
-        entries = [_HzReader(name, options.window, options.timeout_ms)
-                   for name in names]
+        entries = [_HzReader(name, options.window, options.timeout_ms,
+                             options.gap_reset_ms) for name in names]
         stop = _StopRequest().install()
         try:
             return _print_windows(options, entries, stop, node)

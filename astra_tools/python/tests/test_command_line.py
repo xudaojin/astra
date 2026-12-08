@@ -140,6 +140,14 @@ class UsageCase(unittest.TestCase):
             self.assertEqual(completed.stdout, "", value)
             self.assertIn("interval must be a positive integer", completed.stderr, value)
 
+    def testAWordAsTheGapOfHzIsAUsageError(self):
+        """--gap-reset-ms is milliseconds; 0 and negative values are legal (reset off)."""
+        for value in ("abc", "1.5", ""):
+            completed = _run("topic", "hz", "/x", "--gap-reset-ms", value)
+            self.assertEqual(completed.returncode, 2, value)
+            self.assertEqual(completed.stdout, "", value)
+            self.assertIn("is not a gap in milliseconds", completed.stderr, value)
+
     def testACommandWithoutItsPositionalIsAUsageError(self):
         for arguments in (("topic",), ("topic", "info"), ("topic", "type"),
                           ("topic", "echo"), ("topic", "hz"), ("node",),

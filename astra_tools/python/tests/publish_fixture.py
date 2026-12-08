@@ -27,6 +27,11 @@ is in the graph with its type identity) and publishes nothing, which is what the
 case about a topic without data reads. It publishes through astra_rclpy's byte level publisher --
 the layer the tools themselves are built on -- so the reader side of the test talks
 to a real process of the domain that is not the tool itself.
+
+--pause-after and --pause-for are one interruption of the stream: the writer keeps
+its endpoint (so the reader stays matched to it) and stops publishing for that many
+seconds, which is the shape of the "published for a while, went silent, came back"
+case of `astra topic hz` (docs/design/astra_tools.md section 2.1.1).
 """
 
 import argparse
@@ -52,9 +57,15 @@ def main():
     parser.add_argument("--silent", action="store_true",
                         help="create the publisher and publish nothing (a topic that "
                              "carries no data)")
+    parser.add_argument("--pause-after", type=float, default=None, metavar="SECONDS",
+                        help="stop publishing this long after the first sample")
+    parser.add_argument("--pause-for", type=float, default=0.0, metavar="SECONDS",
+                        help="and stay silent for this long before publishing again")
     options = parser.parse_args()
     if options.rate_hz < 1:
         parser.error("--rate-hz needs a positive rate")
+    if options.pause_after is not None and options.pause_for <= 0.0:
+        parser.error("--pause-for needs a positive number of seconds with --pause-after")
 
     with open(options.payload, "rb") as handle:
         payload = handle.read()
@@ -73,10 +84,19 @@ def main():
                          % (os.getpid(), options.topic, options.type_name, len(payload)))
         sys.stdout.flush()
         period = 1.0 / options.rate_hz
+        #: When the one interruption of this run starts, or None for a stream that never
+        #: stops. The writer keeps its endpoint through it: only the samples stop.
+        pause_at = (None if options.pause_after is None
+                    else time.monotonic() + options.pause_after)
         while not stopped:
             if not options.silent:
                 publisher.publish(payload)
             time.sleep(period)
+            if pause_at is not None and time.monotonic() >= pause_at:
+                pause_at = None
+                deadline = time.monotonic() + options.pause_for
+                while not stopped and time.monotonic() < deadline:
+                    time.sleep(min(0.02, max(0.0, deadline - time.monotonic())))
     finally:
         publisher.fini()
         node.fini()
