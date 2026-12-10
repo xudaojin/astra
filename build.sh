@@ -21,8 +21,9 @@
 #
 # Astra 构建 / 打包脚本（CMake，一个模块一个 deb + 元包）
 #
-# 与 ht-aos-platform/build.sh 保持同一套用法，只少了「构建 console 镜像」那一步：
-# 本树没有容器产物，-p 只出 .deb。
+# 与 ht-aos-platform/build.sh 保持同一套用法，少了两样东西：
+#   * 不构建 console 镜像（本树没有容器产物，-p 只出 .deb）；
+#   * 不支持交叉编译（-a/--arch 会被明确拒绝，只按本机架构构建）。
 #
 # 做的事：
 #   1. 解析参数（目标架构 / 时间戳 / 并行度 / 生成器 / 是否清理 / 是否测试）；
@@ -36,16 +37,14 @@
 #   ./build.sh                  # 本机架构只编译，不出 deb
 #   ./build.sh --test           # 编译 + 全量 ctest
 #   ./build.sh -p               # 编译 + 出包（产物在 build/distribution/）
-#   ./build.sh -a arm64 -p      # 交叉编译到 arm64 并出包（需要 ASTRA_TOOLCHAIN_FILE）
-#   ./build.sh -a arm64 -j 8    # 指定并行度
+#   ./build.sh -j 8             # 指定并行度
 #   ./build.sh -c               # 先删掉构建目录再构建
 #   ./build.sh -G Ninja         # 改用 Ninja 生成（默认 Unix Makefiles）
 #   ./build.sh -p --upload      # 编译 + 出包 + 上传到 apt 仓库
 #
 # 环境变量：
-#   ASTRA_BUILD_DIR             构建目录（默认 build；交叉编译默认 build_<arch>）
+#   ASTRA_BUILD_DIR             构建目录（默认 build）
 #   ASTRA_INSTALL_PREFIX        安装前缀，只进 deb 的 payload（默认 /opt/astra）
-#   ASTRA_TOOLCHAIN_FILE        交叉编译用的 CMake toolchain 文件
 #   ASTRA_TEST_JOBS             --test 时 ctest 的并行度（默认 1，串行最稳；域会互相踩）
 #   ASTRA_PACKAGE_REPOSITORY    apt 仓库地址（默认按发行版代号与架构推导）
 #   ASTRA_PACKAGE_REPO_USER     仓库用户名（默认 admin）
@@ -64,7 +63,6 @@ HOST_ARCH="$(dpkg --print-architecture 2>/dev/null || echo unknown)"
 TARGET_ARCH=""
 BUILD_TIMESTAMP=""
 BUILD_ROOT=""
-CROSS_COMPILING="false"
 CLEAN="false"
 PACK="false"
 UPLOAD="false"
@@ -75,7 +73,6 @@ UPLOAD_USER="${ASTRA_PACKAGE_REPO_USER:-admin}"
 UPLOAD_PASSWORD="${ASTRA_PACKAGE_REPO_PASSWORD:-admin}"
 UPLOAD_DRY_RUN="${ASTRA_UPLOAD_DRY_RUN:-0}"
 INSTALL_PREFIX="${ASTRA_INSTALL_PREFIX:-/opt/astra}"
-TOOLCHAIN_FILE="${ASTRA_TOOLCHAIN_FILE:-}"
 TEST_JOBS="${ASTRA_TEST_JOBS:-1}"
 
 # CMake 生成器：默认 Unix Makefiles（构建机一定有 make）；-G Ninja 需要 ninja-build。
@@ -99,7 +96,6 @@ usage() {
 用法: $0 [选项]
 
 选项:
-  -a, --arch <amd64|arm64>   目标架构（默认：本机架构 ${HOST_ARCH}）
   -t, --timestamp <时间戳>    包版本后缀（默认：UTC 当前时间 %Y%m%d%H%M%S）
   -j, --jobs <N>             并行编译任务数（默认：${JOBS}）
   -G, --generator <生成器>    CMake 生成器：Unix Makefiles | Ninja
@@ -113,15 +109,6 @@ EOF
 
 is_positive_integer() {
     [[ "$1" =~ ^[1-9][0-9]*$ ]]
-}
-
-# 归一化架构名：接受 deb 名（amd64/arm64）以及常见别名（x86_64/aarch64）
-normalize_arch() {
-    case "$1" in
-        amd64|x86_64) echo "amd64" ;;
-        arm64|aarch64) echo "arm64" ;;
-        *) echo "" ;;
-    esac
 }
 
 # 归一化 CMake 生成器名：接受 CMake 官方写法与常见简写（忽略大小写、多余空白）
@@ -207,10 +194,8 @@ step() {
 while [[ $# -gt 0 ]]; do
     case "$1" in
         -a|--arch)
-            [[ $# -ge 2 ]] || die "$1 需要一个架构参数（amd64 | arm64）"
-            TARGET_ARCH="$(normalize_arch "$2")"
-            [[ -n "${TARGET_ARCH}" ]] || die "不支持的架构 '$2'（可用：amd64 | arm64）"
-            shift 2
+            # 本树只按本机架构构建：没有交叉工具链，也不打算假装支持。
+            die "本脚本不支持交叉编译（-a/--arch 已移除）：请在本机架构上构建"
             ;;
         -t|--timestamp)
             [[ $# -ge 2 ]] || die "$1 需要一个时间戳参数"
@@ -270,23 +255,9 @@ done
 
 
 ############################################## 目标架构解析 ##############################################
-if [[ -z "${TARGET_ARCH}" ]]; then
-    TARGET_ARCH="${HOST_ARCH}"
-elif [[ "${TARGET_ARCH}" == "${HOST_ARCH}" ]]; then
-    echo "提示：--arch ${TARGET_ARCH} 与本机架构相同，按本机编译处理" >&2
-else
-    CROSS_COMPILING="true"
-fi
-
-if [[ "${CROSS_COMPILING}" == "true" ]]; then
-    [[ -n "${TOOLCHAIN_FILE}" ]] \
-        || die "交叉编译到 ${TARGET_ARCH} 需要 toolchain 文件：用 ASTRA_TOOLCHAIN_FILE=<path-to-toolchain.cmake> 指定
-# 当前树只带 vendored DDS 的源码，没有交叉工具链；去掉 -a 即按本机架构构建。"
-    [[ -f "${TOOLCHAIN_FILE}" ]] || die "toolchain 文件不存在：${TOOLCHAIN_FILE}"
-    BUILD_ROOT="${ASTRA_BUILD_DIR:-${SCRIPT_ROOT}/build_${TARGET_ARCH}}"
-else
-    BUILD_ROOT="${ASTRA_BUILD_DIR:-${SCRIPT_ROOT}/build}"
-fi
+# 只按本机架构构建（不支持交叉编译）。构建目录固定，可用 ASTRA_BUILD_DIR 覆盖。
+TARGET_ARCH="${HOST_ARCH}"
+BUILD_ROOT="${ASTRA_BUILD_DIR:-${SCRIPT_ROOT}/build}"
 
 STEP_TOTAL=2
 if [[ "${RUN_TESTS}" == "true" ]]; then
@@ -300,11 +271,7 @@ if [[ "${UPLOAD}" == "true" && "${PACK}" != "true" ]]; then
     die "上传需要先出包：请加 -p/--pack（例如 -p --upload）"
 fi
 
-if [[ "${CROSS_COMPILING}" == "true" ]]; then
-    OS_DISTRO="$(detect_os_distro "")"
-else
-    OS_DISTRO="$(detect_os_distro "")"
-fi
+OS_DISTRO="$(detect_os_distro "")"
 [[ -n "${OS_DISTRO}" ]] || OS_DISTRO="unknown"
 PACKAGE_REPO_SLUG="$(package_repo_slug "${OS_DISTRO}" "${TARGET_ARCH}")"
 PACKAGE_REPO_CUSTOM="false"
@@ -313,7 +280,6 @@ if [[ -n "${PACKAGE_REPOSITORY}" ]]; then
 else
     PACKAGE_REPOSITORY="http://192.168.9.37:30082/repository/${PACKAGE_REPO_SLUG}/"
 fi
-############################################## 目标架构解析 ##############################################
 
 
 ############################################## 版本号 ##############################################
@@ -371,11 +337,8 @@ TOTAL_START_MS="$(now_ms)"
 echo "============================================================"
 echo " Astra 构建"
 echo "   版本      : ${VERSION}"
-echo "   目标架构  : ${TARGET_ARCH}（宿主 ${HOST_ARCH}）$([[ "${CROSS_COMPILING}" == "true" ]] && echo "，交叉编译")"
+echo "   目标架构  : ${TARGET_ARCH}（本机，不支持交叉编译）"
 echo "   目标发行版: ${OS_DISTRO}"
-if [[ "${CROSS_COMPILING}" == "true" ]]; then
-    echo "   工具链    : ${TOOLCHAIN_FILE}"
-fi
 echo "   生成器    : ${CMAKE_GENERATOR}"
 echo "   构建目录  : ${BUILD_ROOT}"
 echo "   并行度    : ${JOBS}"
@@ -393,9 +356,6 @@ CMAKE_ARGS=(
     -DCMAKE_BUILD_TYPE="${CMAKE_BUILD_TYPE:-RelWithDebInfo}"
     -DCMAKE_INSTALL_PREFIX="${INSTALL_PREFIX}"
 )
-if [[ "${CROSS_COMPILING}" == "true" ]]; then
-    CMAKE_ARGS+=(-DCMAKE_TOOLCHAIN_FILE="${TOOLCHAIN_FILE}")
-fi
 
 step "cmake 配置"
 cmake "${CMAKE_ARGS[@]}"
