@@ -169,13 +169,7 @@ if (ASTRA_BUILD_TESTS
     set_tests_properties(astra.installed_setup PROPERTIES TIMEOUT 900)
 endif ()
 
-# Convenience: "ninja debs" (or "make debs") runs the packaging script against this
-# build tree. The script itself is the authoritative entry point.
-add_custom_target(debs
-    COMMAND ${CMAKE_COMMAND} -E echo "packaging Astra into distribution/*.deb"
-    COMMAND python3 ${CMAKE_CURRENT_SOURCE_DIR}/packaging/build_debs.py
-            --build-dir ${CMAKE_CURRENT_BINARY_DIR}
-            --version ${PROJECT_VERSION}
-            --output-dir ${CMAKE_CURRENT_BINARY_DIR}/distribution
-    COMMENT "Building one .deb per module plus the astra metapackage"
-    VERBATIM)
+# Packaging: "ninja package" (or "cmake --build <build> --target package") runs
+# CPack/CPackDeb, which writes one .deb per install COMPONENT plus the astra metapackage
+# into the build directory (packaging/cpack.cmake, docs/05-packaging.md).
+include(${CMAKE_CURRENT_SOURCE_DIR}/packaging/cpack.cmake)

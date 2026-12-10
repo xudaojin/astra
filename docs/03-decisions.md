@@ -334,7 +334,7 @@ docs/design/astra_rmw_fastrtps_cpp.md §1.3/§3.6/§4.6/§7/§8.7）。
 | `cmake/` | `astra_protobuf.cmake`（`astra_find_protobuf()` + `astra_protobuf`/`astra::protobuf` 目标）；`astraConfig.cmake.in` 里 `astra_generate_messages.cmake` + `protoc` 探测 |
 | `astra_tools` | 已无二进制对应的 C++ 参考实现层（`include/astra/tools/{cli,graph,output}.hpp`、`src/{cli,graph,output}.cc`）；模块不再有 C++ 库，只剩 Python 包、shim 与测试夹具 |
 | `astra_components`/`astra_parameters` | 顶部的 `astra_find_protobuf()` / `astra_generate_messages` 守卫（改为 `astra_generate_idl_types`） |
-| `packaging/build_debs.py` | `BUILD_DEPENDS` 里的 `libprotobuf-dev` / `protobuf-compiler` 全部条目 |
+| `packaging/` 的打包依赖表 | `BUILD_DEPENDS` 里的 `libprotobuf-dev` / `protobuf-compiler` 全部条目（该表已随 python 打包脚本退役；现在包间依赖只有 `packaging/cpack.cmake` 的 `astra_package_depends()` 表） |
 
 **同一提交里的码器修复（S6-2 的 A 部分）**：`astra_typesupport` 的 IDL 码器原先**无法解码
 `std::vector<bool>`**——`decode_sequence()` 用 `for (Element& element : value)` 逐元素写入，而

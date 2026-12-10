@@ -43,7 +43,8 @@ endif ()
 install(DIRECTORY python/astra_tools
     DESTINATION "${ASTRA_TOOLS_PYTHON_INSTALL_DIR}"
     COMPONENT astra_tools
-    FILES_MATCHING PATTERN "*.py")
+    FILES_MATCHING PATTERN "*.py"
+    PATTERN "__pycache__" EXCLUDE)
 
 # The bash completion of bin/astra (docs/06-install-layout.md section 5): installed
 # next to the package, sourced by the prefix setup.bash. It is a file of this

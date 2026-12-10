@@ -110,9 +110,14 @@ function(astra_add_module)
             COMPONENT ${ARG_NAME}
             FILES_MATCHING PATTERN "*.hpp" PATTERN "*.h" PATTERN "detail" EXCLUDE)
     else ()
+        # "*.idl" matters: a module whose include/ holds a schema next to its headers
+        # (astra_rmw/include/astra/rmw/dds/wire_message.idl) would otherwise leave an
+        # empty directory in the package, because install(DIRECTORY) creates the
+        # directory before it finds nothing to match. Shipping the schema is the useful
+        # half of that fix: it is the source the registry JSON was generated from.
         install(DIRECTORY include/ DESTINATION ${CMAKE_INSTALL_INCLUDEDIR}
             COMPONENT ${ARG_NAME}
-            FILES_MATCHING PATTERN "*.hpp" PATTERN "*.h")
+            FILES_MATCHING PATTERN "*.hpp" PATTERN "*.h" PATTERN "*.idl")
     endif ()
 endfunction()
 

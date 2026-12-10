@@ -24,9 +24,9 @@ C++ 用户层已向 ROS 2 惯用法对齐（见 `docs/03-decisions.md` D17）：
 cd /home/waytous/workspace/astra
 # 两个 DDS 栈随树构建（vendored），无需任何第三方前缀参数
 ./build.sh -j 16          # 只配置 + 构建（默认不跑测试）
-./build.sh -t            # 加上全量 ctest（142 项）
-./build.sh -p            # 再加打包：28 个 .deb 落到 build/distribution/（27 个模块/消息包 + 元包 astra）
-./build.sh -t -p         # 测试通过后再出包
+./build.sh --test        # 加上全量 ctest（142 项）
+./build.sh -p            # 再加打包：28 个 .deb 落到 build/（27 个模块/消息包 + 元包 astra）
+./build.sh --test -p     # 测试通过后再出包
 ./build.sh -p --upload   # 出包并上传 apt 仓库（见 docs/05-packaging.md §4.1）
 
 # 外部消费者视角（只用安装产物，不看源码）。安装前缀是 /opt/astra；

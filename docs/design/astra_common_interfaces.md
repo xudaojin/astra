@@ -367,10 +367,10 @@ python3 -c "from std_msgs.msg import Header; print(Header.__name__)"    # Header
     astra-shape-msgs            4 个类型   share/astra/types/shape_msgs/
     astra-diagnostic-msgs       3 个类型   share/astra/types/diagnostic_msgs/
 
-`packaging/build_debs.py` 的 `MODULE_DIRS` 里只有目录 `astra_common_interfaces`，
-`MODULE_COMPONENTS` 说这个目录有十个 install COMPONENT，于是十个 COMPONENT 各自
-`cmake --install --component` 进一个 .deb，包名由 COMPONENT 推出（`astra_std_msgs` →
-`astra-std-msgs`，`astra_visualization_msgs` → `astra-visualization-msgs`）。**每个 .deb
+一个目录里是十个 install COMPONENT（`astra_common_interfaces_package()` 一个包一个），
+CPackDeb（`packaging/cpack.cmake`）把每个 COMPONENT 各自装进一个 .deb，包名由 COMPONENT
+推出（`astra_std_msgs` → `astra-std-msgs`，`astra_visualization_msgs` →
+`astra-visualization-msgs`）。**每个 .deb
 只装自己的注册表**：注册表按 `PACKAGE` 目录安装
 （`REGISTRY_COMPONENT`），`astra-idl` 的 .deb 里没有这些目录，十个包之间也互不覆盖。
 **Python 文件走同一条规则**：`PYTHON_COMPONENT` 就是该包的 COMPONENT，所以
@@ -379,8 +379,8 @@ python3 -c "from std_msgs.msg import Header; print(Header.__name__)"    # Header
 
 **包间依赖要显式声明**：`libastra_common_interfaces__sensor_msgs.so` 自己编译了 import 来的
 std/geometry/builtin 类型吗？没有——但它的**生成头**要 include 上游的生成头，而头是被编译的、
-不是被链接的，ELF 里看不出来（`depends` 因此不能只信 `objdump`）。`build_debs.py` 的
-`RUNTIME_DEPENDS` 如实表达这条链：
+不是被链接的，ELF 里看不出来（`depends` 因此不能只信 `objdump`）。
+`packaging/cpack.cmake` 的 `astra_package_depends()` 表如实表达这条链：
 
     astra_std_msgs           → astra-builtin-interfaces
     astra_geometry_msgs      → astra-std-msgs, astra-builtin-interfaces
@@ -451,8 +451,8 @@ std/geometry/builtin 类型吗？没有——但它的**生成头**要 include �
    2. 跑一遍 `idl_msgs_gen` + `idlc` 探名字（§2.2 的坑对新包同样存在，成员名与 struct 名
       只差大小写的形状也要探，§2.3）；
    3. `astra_common_interfaces_package(PACKAGE <package> UPSTREAM <上游目标>)` 加一行；
-   4. `packaging/build_debs.py` 的 `MODULE_COMPONENTS` 加一个 COMPONENT，
-      `RUNTIME_DEPENDS`/`DESCRIPTIONS` 各加一条；
+   4. `packaging/cpack.cmake` 的 `_astra_message_components` 加一个 COMPONENT，
+      `astra_package_depends()` 与 `astra_package_description()` 各加一条；
    5. 一个 CTest（往返 + `m_typename` + 注册表计数），本节与 `docs/06-install-layout.md`
       的包清单各加一行。
 6. **`actionlib` 一类 action 定义**不在 msg 目录里（`action/*.action` → 三个 .idl），

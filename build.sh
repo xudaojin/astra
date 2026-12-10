@@ -21,22 +21,30 @@
 #
 # Astra 构建 / 打包脚本（CMake，一个模块一个 deb + 元包）
 #
-# 与 ht-aos-platform/build.sh 保持同一套用法，少了两样东西：
-#   * 不构建 console 镜像（本树没有容器产物，-p 只出 .deb）；
-#   * 不支持交叉编译（-a/--arch 会被明确拒绝，只按本机架构构建）。
+# 与 ht-aos-platform/build.sh 是两份独立脚本、同一套外壳（不做共享库、不做配置驱动）：
+#
+#   保持一致的部分（参考脚本改这里，本脚本照抄）：
+#     参数名与语义 -B/-t/-j/-G/-c/-p/-u/-h、[N/M] 步骤编号、构建信息横幅、
+#     生成器校验与「同一构建目录不许换生成器」、时间戳校验、发行版代号探测、
+#     仓库子路径规则（focal:arm64 -> focal-ports）、产物表 Module/PackageName/Size、
+#     curl 上传与 ASTRA_UPLOAD_DRY_RUN 干跑、结尾一行「构建耗时」。
+#   有意不同的部分（只有这些）：
+#     * --test：本树有 142 个测试用例，参考脚本没有测试步骤；
+#     * 没有 console 镜像步骤（本树没有容器产物）；
+#     * 不支持交叉编译（-a/--arch 会被明确拒绝，只按本机架构构建）。
 #
 # 做的事：
 #   1. 解析参数（目标架构 / 时间戳 / 并行度 / 生成器 / 是否清理 / 是否测试）；
 #   2. cmake 配置 + 编译（两个 DDS 栈随树构建，无需任何第三方前缀参数）；
 #   3. 可选 --test：跑全量 ctest（默认不跑，提交前建议开）；
-#   4. 可选 -p/--pack：packaging/build_debs.py 出包（每个模块一个 deb + 元包 astra），
-#      产物在 <build>/distribution/，最后打印一张 Module/PackageName/Size 表；
-#   5. 可选 -u/--upload：把 distribution/ 下的 deb 上传到 apt 仓库（需要同时 -p）。
+#   4. 可选 -p/--pack：cpack 出包（CMake 的 package 目标，一个 install COMPONENT 一个
+#      deb + 元包 astra），产物在 <build>/*.deb，最后打印一张 Module/PackageName/Size 表；
+#   5. 可选 -u/--upload：把 <build>/*.deb 上传到 apt 仓库（需要同时 -p）。
 #
 # 用法：
 #   ./build.sh                  # 本机架构只编译，不出 deb
 #   ./build.sh --test           # 编译 + 全量 ctest
-#   ./build.sh -p               # 编译 + 出包（产物在 build/distribution/）
+#   ./build.sh -p               # 编译 + 出包（产物在 build/*.deb）
 #   ./build.sh -j 8             # 指定并行度
 #   ./build.sh -c               # 先删掉构建目录再构建
 #   ./build.sh -G Ninja         # 改用 Ninja 生成（默认 Unix Makefiles）
@@ -365,6 +373,11 @@ CMAKE_ARGS=(
     -G "${CMAKE_GENERATOR}"
     -DCMAKE_BUILD_TYPE="${CMAKE_BUILD_TYPE:-RelWithDebInfo}"
     -DCMAKE_INSTALL_PREFIX="${INSTALL_PREFIX}"
+    # 打包身份：package 目标（packaging/cpack.cmake）就是按这三个值命名产物与写
+    # Version 字段的，脚本把它们算好传进去，cpack 与 -t/-u 看到的是同一个版本。
+    -DBUILD_PACKAGE_VERSION="${PROJECT_VERSION}"
+    -DBUILD_PACKAGE_TIMESTAMP="${BUILD_TIMESTAMP}"
+    -DBUILD_PACKAGE_CODENAME="${OS_DISTRO}"
 )
 
 step "cmake 配置"
@@ -390,24 +403,25 @@ fi
 if [[ "${PACK}" == "true" ]]; then
 ############################################## 出包 ##############################################
 step "清理上次产物"
-DISTRIBUTION_DIR="${BUILD_ROOT}/distribution"
-if [[ -d "${DISTRIBUTION_DIR}" ]]; then
-    rm -rf -- "${DISTRIBUTION_DIR}" 2>/dev/null || \
-        die "无法删除 ${DISTRIBUTION_DIR}（确认权限后重试：sudo rm -rf '${DISTRIBUTION_DIR}'）"
+# 只删上一次的 deb，构建目录里的其它东西（编译产物、CPack 的暂存目录）留着复用
+shopt -s nullglob
+stale_debs=("${BUILD_ROOT}"/*.deb)
+shopt -u nullglob
+if [[ ${#stale_debs[@]} -gt 0 ]]; then
+    rm -f -- "${stale_debs[@]}" 2>/dev/null || \
+        die "无法删除 ${BUILD_ROOT}/*.deb（确认权限后重试：sudo rm -f '${BUILD_ROOT}'/*.deb）"
 fi
 
-step "生成 deb（每模块一个 + 元包）"
-python3 "${SCRIPT_ROOT}/packaging/build_debs.py" \
-    --build-dir "${BUILD_ROOT}" \
-    --version "${PROJECT_VERSION}" \
-    --timestamp "${BUILD_TIMESTAMP}" \
-    --codename "${OS_DISTRO}"
+step "cpack 出包（每模块一个 + 元包）"
+# CMake 的 package 目标是 CPack/CPackDeb：一个 install COMPONENT 一个 deb，
+# 载荷就是该组件的安装规则，产物落在 ${BUILD_ROOT}/*.deb（packaging/cpack.cmake）
+cmake --build "${BUILD_ROOT}" --target package --parallel "${JOBS}"
 
 step "产物清单"
 shopt -s nullglob
-debs=("${DISTRIBUTION_DIR}"/*.deb)
+debs=("${BUILD_ROOT}"/*.deb)
 shopt -u nullglob
-[[ ${#debs[@]} -gt 0 ]] || die "没有产出任何 deb（${DISTRIBUTION_DIR}）"
+[[ ${#debs[@]} -gt 0 ]] || die "没有产出任何 deb（${BUILD_ROOT}）"
 
 MODULE_WIDTH=6
 PKG_WIDTH=11
@@ -460,7 +474,7 @@ for index in "${!ROWS_MODULE[@]}"; do
         "${ROWS_MODULE[$index]}" "${ROWS_PACKAGE[$index]}" "${ROWS_SIZE[$index]}"
 done
 echo
-echo "共 ${#debs[@]} 个 deb，在 ${DISTRIBUTION_DIR}"
+echo "共 ${#debs[@]} 个 deb，在 ${BUILD_ROOT}"
 ############################################## 出包 ##############################################
 fi
 
@@ -481,9 +495,9 @@ if [[ "${UPLOAD}" == "true" ]]; then
     [[ "${OS_DISTRO}" != "unknown" ]] || die "无法识别目标发行版代号，拒绝上传到 .../repository/unknown/"
 
     shopt -s nullglob
-    upload_debs=("${BUILD_ROOT}/distribution"/*.deb)
+    upload_debs=("${BUILD_ROOT}"/*.deb)
     shopt -u nullglob
-    [[ ${#upload_debs[@]} -gt 0 ]] || die "没有找到可上传的包（${BUILD_ROOT}/distribution）"
+    [[ ${#upload_debs[@]} -gt 0 ]] || die "没有找到可上传的包（${BUILD_ROOT}）"
 
     for deb in "${upload_debs[@]}"; do
         echo "upload $(basename "${deb}")"

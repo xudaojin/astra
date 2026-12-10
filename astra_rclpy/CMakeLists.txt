@@ -29,7 +29,8 @@ include(GNUInstallDirs)
 install(DIRECTORY python/astra_rclpy
     DESTINATION "${CMAKE_INSTALL_DATADIR}/astra/python"
     COMPONENT astra_rclpy
-    FILES_MATCHING PATTERN "*.py")
+    FILES_MATCHING PATTERN "*.py"
+    PATTERN "__pycache__" EXCLUDE)
 
 if (NOT ASTRA_BUILD_TESTS)
     return()

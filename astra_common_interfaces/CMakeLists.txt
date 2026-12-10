@@ -90,7 +90,7 @@ function(astra_common_interfaces_package)
     # the flag is set here instead of inside astra_add_module().
     set(ASTRA_TARGETS_EXPORT_NONEMPTY TRUE CACHE INTERNAL "astra: at least one module exports targets")
 
-    # One COMPONENT per package: packaging/build_debs.py stages it into one .deb.
+    # One COMPONENT per package: CPackDeb stages it into one .deb (packaging/cpack.cmake).
     install(TARGETS ${_target} EXPORT astraTargets
         ARCHIVE DESTINATION ${CMAKE_INSTALL_LIBDIR} COMPONENT astra_${ARG_PACKAGE}
         LIBRARY DESTINATION ${CMAKE_INSTALL_LIBDIR} COMPONENT astra_${ARG_PACKAGE}
