@@ -62,6 +62,7 @@ SCRIPT_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 HOST_ARCH="$(dpkg --print-architecture 2>/dev/null || echo unknown)"
 TARGET_ARCH=""
 BUILD_TIMESTAMP=""
+BUILD_DIR_OVERRIDE=""
 BUILD_ROOT=""
 CLEAN="false"
 PACK="false"
@@ -96,6 +97,7 @@ usage() {
 用法: $0 [选项]
 
 选项:
+  -B, --build-dir <目录>     构建目录（默认：仓库下 build/；相对路径按仓库根解析）
   -t, --timestamp <时间戳>    包版本后缀（默认：UTC 当前时间 %Y%m%d%H%M%S）
   -j, --jobs <N>             并行编译任务数（默认：${JOBS}）
   -G, --generator <生成器>    CMake 生成器：Unix Makefiles | Ninja
@@ -197,6 +199,14 @@ while [[ $# -gt 0 ]]; do
             # 本树只按本机架构构建：没有交叉工具链，也不打算假装支持。
             die "本脚本不支持交叉编译（-a/--arch 已移除）：请在本机架构上构建"
             ;;
+        -B|--build-dir)
+            [[ $# -ge 2 ]] || die "$1 需要一个构建目录参数"
+            case "$2" in
+                /*) BUILD_DIR_OVERRIDE="$2" ;;
+                *)  BUILD_DIR_OVERRIDE="${SCRIPT_ROOT}/$2" ;;
+            esac
+            shift 2
+            ;;
         -t|--timestamp)
             [[ $# -ge 2 ]] || die "$1 需要一个时间戳参数"
             BUILD_TIMESTAMP="$2"
@@ -257,7 +267,7 @@ done
 ############################################## 目标架构解析 ##############################################
 # 只按本机架构构建（不支持交叉编译）。构建目录固定，可用 ASTRA_BUILD_DIR 覆盖。
 TARGET_ARCH="${HOST_ARCH}"
-BUILD_ROOT="${ASTRA_BUILD_DIR:-${SCRIPT_ROOT}/build}"
+BUILD_ROOT="${BUILD_DIR_OVERRIDE:-${ASTRA_BUILD_DIR:-${SCRIPT_ROOT}/build}}"
 
 STEP_TOTAL=2
 if [[ "${RUN_TESTS}" == "true" ]]; then
